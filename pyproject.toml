@@ -1,0 +1,87 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "python-blockchain-demo"
+version = "1.0.0"
+description = "A blockchain implementation in Python for learning purposes."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "José Ángel López" }]
+keywords = ["blockchain", "education", "proof-of-work", "proof-of-stake", "smart-contracts"]
+classifiers = [
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Education",
+    "Typing :: Typed",
+]
+# The standard library is enough. Keep it that way.
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "cryptography>=42", # only to cross-check our own signatures in the tests
+    "mypy>=1.11",
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+blockchain-demo = "blockchain_demo.cli:main"
+
+[project.urls]
+Repository = "https://github.com/jlopezestrada/python-blockchain-demo"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+blockchain_demo = ["py.typed", "web/*", "contracts/examples/*.asm"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+pythonpath = ["src", "."]
+addopts = "-ra"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["blockchain_demo", "main"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:", "@overload"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "test"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "PT", "PTH", "RET", "ARG", "S", "D"]
+ignore = [
+    "D105", # magic methods explain themselves
+    "D107", # __init__ is documented in the class docstring
+    "S101", # asserts are fine
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"test/*" = ["D", "S", "ARG"]
+
+[tool.mypy]
+files = ["src", "main.py"]
+mypy_path = "src"
+strict = true
