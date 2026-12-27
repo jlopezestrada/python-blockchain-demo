@@ -22,7 +22,7 @@ from blockchain_demo.block import Block, BlockHeader
 from blockchain_demo.config import ChainConfig
 from blockchain_demo.crypto import address_from_public_key, sign, verify
 from blockchain_demo.tree import BlockNode
-from blockchain_demo.utils import MAX_INT, hash_object
+from blockchain_demo.utils import MAX_INT, hash_object, is_hex
 
 MAX_ADJUSTMENT = 4
 """The difficulty changes at most by this factor at a time, up or down."""
@@ -177,7 +177,7 @@ class ProofOfStake(Consensus):
         known = bool(self.validators_for(parent))
         if known and self.proposer(parent, slot) != header.proposer:
             return "bad_proposer", f"it was not the turn of {header.proposer} in slot {slot}"
-        if not header.public_key or not header.signature:
+        if not is_hex(header.public_key, 66) or not is_hex(header.signature, 128):
             return "bad_seal", "the block is not signed"
         public_key = bytes.fromhex(header.public_key)
         if address_from_public_key(public_key) != header.proposer:

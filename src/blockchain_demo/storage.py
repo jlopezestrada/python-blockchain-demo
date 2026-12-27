@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 FORMAT = 1
 
+_FIRST_BYTES = b'{"config":{'
+"""How every chain file starts. Tells an unfinished one from a file of somebody else."""
+
 
 class BlockStore:
     """The block log of one chain.
@@ -46,8 +49,13 @@ class BlockStore:
         self.path = path
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._lock_file = _acquire_lock(path.with_name(path.name + ".lock"))
+            self._lock_file: IO[bytes] = path.with_name(path.name + ".lock").open("a+b")
         except OSError as error:
+            raise StorageError(f"{path} cannot be opened: {error}") from error
+        try:
+            _lock(self._lock_file)
+        except OSError as error:
+            self._lock_file.close()
             raise StorageError(f"{path} is in use by another process ({error})") from error
         try:
             self._file: IO[bytes] = path.open("a+b")
@@ -72,10 +80,18 @@ class BlockStore:
         self._lock_file.close()
 
     def read_config(self) -> ChainConfig | None:
-        """Return the configuration of the stored chain, or ``None`` if it is new."""
+        """Return the configuration of the stored chain, or ``None`` if it is new.
+
+        Raises:
+            StorageError: If the file is something else.
+        """
         self._file.seek(0)
         line = self._file.readline()
         if not line.endswith(b"\n"):
+            # Either empty, or killed while writing the first line. The file will be
+            # started again, so make sure that it is not a document of the user.
+            if line[: len(_FIRST_BYTES)] != _FIRST_BYTES[: len(line)]:
+                raise StorageError(f"{self.path} is not a chain file")
             return None
         try:
             raw = parse_json(line)
@@ -133,20 +149,14 @@ class BlockStore:
             raise StorageError(f"{self.path} cannot be written: {error}") from error
 
 
-def _acquire_lock(path: Path) -> IO[bytes]:
-    """Open a file and lock it until it is closed. Raises OSError if it is taken."""
-    file = path.open("a+b")
-    try:
-        if sys.platform == "win32":
-            import msvcrt
+def _lock(file: IO[bytes]) -> None:
+    """Lock a file until it is closed. Raises OSError if somebody else has the lock."""
+    if sys.platform == "win32":
+        import msvcrt
 
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
 
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        file.close()
-        raise
-    return file
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)

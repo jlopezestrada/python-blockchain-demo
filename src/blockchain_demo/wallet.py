@@ -28,7 +28,14 @@ from blockchain_demo.crypto import (
 )
 from blockchain_demo.errors import SerializationError, WalletError
 from blockchain_demo.transaction import Transaction, TransactionType
-from blockchain_demo.utils import canonical_json, is_hex, now_ms, require_keys, sha256
+from blockchain_demo.utils import (
+    canonical_json,
+    is_hex,
+    now_ms,
+    parse_json,
+    require_keys,
+    sha256,
+)
 
 DEFAULT_CALL_FEE = 10
 """Pays for 1,000 gas, enough for one call of any of the example contracts."""
@@ -252,8 +259,8 @@ class Keystore:
         """Return the stored wallets, by name."""
         found = []
         for path in sorted(self.directory.glob("*.json")):
-            raw = self._read(path.stem)
-            found.append(StoredWallet(raw["name"], raw["address"]))
+            # The name of the file counts, as in load(). It may have been renamed.
+            found.append(StoredWallet(path.stem, self.address_of(path.stem)))
         return found
 
     def save(self, name: str, wallet: Wallet, passphrase: str) -> StoredWallet:
@@ -312,13 +319,14 @@ class Keystore:
     def _read(self, name: str) -> dict[str, Any]:
         path = self._path(name)
         try:
-            raw = require_keys(json.loads(path.read_text("ascii")), "wallet", _KEYSTORE_FIELDS)
+            raw = require_keys(parse_json(path.read_text("ascii")), "wallet", _KEYSTORE_FIELDS)
         except FileNotFoundError:
             raise WalletError(f"there is no wallet called {name!r}") from None
         except (OSError, ValueError, SerializationError) as error:
             raise WalletError(f"{path} cannot be read: {error}") from error
         fine = (
-            raw["format"] == _KEYSTORE_FORMAT
+            type(raw["format"]) is int  # 1.0 == 1, but a float cannot be hashed
+            and raw["format"] == _KEYSTORE_FORMAT
             and isinstance(raw["name"], str)
             and isinstance(raw["address"], str)
             and is_hex(raw["salt"], 32)
@@ -331,7 +339,10 @@ class Keystore:
 
 
 def _derive_keys(passphrase: str, salt: bytes) -> tuple[bytes, bytes]:
-    derived = hashlib.scrypt(passphrase.encode(), salt=salt, n=2**14, r=8, p=1, dklen=64)
+    # A passphrase from the environment may contain bytes that are not text, which
+    # Python represents by surrogates.
+    secret = passphrase.encode("utf-8", "surrogatepass")
+    derived = hashlib.scrypt(secret, salt=salt, n=2**14, r=8, p=1, dklen=64)
     return derived[:32], derived[32:]
 
 

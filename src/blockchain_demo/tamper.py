@@ -115,18 +115,24 @@ def walkthrough(
         return TamperStep(title, explanation, tuple(forged), validator.audit(forged))
 
     edited = edit_transaction(blocks, height, position, amount=amount, recipient=recipient)
+    # The block reward is the only transaction that nobody signs.
+    is_reward = blocks[height].transactions[position].is_coinbase
     steps = [
         step(
             "Edit the transaction",
-            "The header of the block still commits to the original transactions, and the"
-            " signature of the sender was made for the original text.",
+            "The header of the block still commits to the original transactions, and "
+            + (
+                "the rules say how much a block may create and who gets it."
+                if is_reward
+                else "the signature of the sender was made for the original text."
+            ),
             edited,
         ),
         step(
             "Recompute the Merkle root and the state root",
             "The header now matches its transactions, but a different header has a different"
-            " hash. The seal of the block is broken, and the next block points to a hash that no"
-            " longer exists.",
+            " hash. The seal of the block is broken, and any block after it points to a hash that"
+            " no longer exists.",
             _recommit(validator, edited, height),
         ),
     ]
@@ -154,7 +160,7 @@ def walkthrough(
     steps.append(
         step(
             "Mine the block again",
-            "The block has a valid proof of work again, and with it a new hash. The block after it"
+            "The block has a valid proof of work again, and with it a new hash. Any block after it"
             " still points to the old one.",
             _remine(validator, edited, height, height + 1),
         )
@@ -163,23 +169,34 @@ def walkthrough(
     steps.append(
         step(
             "Mine every later block again",
-            f"All the links and proofs are right, at the cost of about {work:,} hashes. The"
-            " signature is still wrong, and no amount of computing power can fix it: that takes the"
-            " private key of the sender.",
+            f"All the links and proofs are right, at the cost of about {work:,} hashes. "
+            + (
+                "The reward is still wrong, and no amount of computing power can fix it: every"
+                " node works out by itself what it has to be."
+                if is_reward
+                else "The signature is still wrong, and no amount of computing power can fix it:"
+                " that takes the private key of the sender."
+            ),
             everything,
         )
     )
-    if signer is not None:
-        steps.append(
-            step(
-                "Sign the edited transaction with the key of the sender",
-                "Every rule is met, because the sender is rewriting their own payment: a double"
-                " spend. The network still ignores it unless this branch gathers more total work"
-                " than the honest one, which keeps growing. That is why people wait for"
-                " confirmations.",
-                _remine(validator, _resign(edited, height, position, signer), height, len(blocks)),
-            )
+    if signer is not None and not is_reward:
+        signed = step(
+            "Sign the edited transaction with the key of the sender",
+            "Every rule is met, because the sender is rewriting their own payment: a double"
+            " spend. The network still ignores it unless this branch gathers more total work"
+            " than the honest one, which keeps growing. That is why people wait for"
+            " confirmations.",
+            _remine(validator, _resign(edited, height, position, signer), height, len(blocks)),
         )
+        if not signed.report.is_valid:
+            signed = replace(
+                signed,
+                explanation="The signature is right, but the ledger no longer adds up: this payment"
+                " or a later one cannot be made any more, for instance because it spends coins"
+                " that its sender does not have. Not even the owner of a key can sign that away.",
+            )
+        steps.append(signed)
     return steps
 
 

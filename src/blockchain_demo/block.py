@@ -7,7 +7,7 @@ root. The *body* is the list of transactions.
 
 Changing one character anywhere changes a root, which changes the header, which
 changes the block hash, which breaks the link held by the next block. That chain
-of consequences is what "immutable" means here.
+of consequences is what "tamper-evident" means.
 """
 
 from __future__ import annotations

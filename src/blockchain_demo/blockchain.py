@@ -38,7 +38,7 @@ from blockchain_demo.state import Account, BlockContext, Contract, Receipt, Stat
 from blockchain_demo.storage import BlockStore
 from blockchain_demo.transaction import Transaction, check_call_args
 from blockchain_demo.tree import BlockNode
-from blockchain_demo.utils import ZERO_HASH, now_ms
+from blockchain_demo.utils import ZERO_HASH, now_ms, require_int
 from blockchain_demo.validation import ValidationReport, Validator
 from blockchain_demo.wallet import Wallet
 
@@ -148,12 +148,16 @@ class Blockchain:
     @property
     def height(self) -> int:
         """Height of the tip."""
-        return self._main[-1].height
+        # Even this needs the lock: during a reorganisation the chain is cut short
+        # for a moment, before the blocks of the new branch are appended.
+        with self._lock:
+            return self._main[-1].height
 
     @property
     def tip(self) -> Block:
         """The most recent block."""
-        return self._main[-1].block
+        with self._lock:
+            return self._main[-1].block
 
     def last_block(self) -> Block:
         """Return the most recent block."""
@@ -167,7 +171,8 @@ class Blockchain:
     @property
     def total_work(self) -> int:
         """Accumulated weight of the chain. The chain with the most work wins."""
-        return self._main[-1].total_work
+        with self._lock:
+            return self._main[-1].total_work
 
     @property
     def state(self) -> State:
@@ -308,6 +313,7 @@ class Blockchain:
             InvalidTransactionError: If the caller does not have ``amount`` coins.
         """
         checked = check_call_args(args)
+        require_int(amount, "amount")
         with self._lock:
             state, context = self._tip_state(), self._next_context()
         # The state of a connected block never changes, so there is no need to hold
@@ -350,15 +356,11 @@ class Blockchain:
         transaction.check()
         with self._lock:
             state = self._tip_state()
-            added = self.mempool.add(transaction, state)
-            if added and transaction.sequence == state.account(str(transaction.sender)).sequence:
-                # It is next in line, so it can be tried for real.
-                try:
-                    state.copy().apply(transaction, self._next_context())
-                except InvalidTransactionError:
-                    self.mempool.discard([transaction])
-                    raise
-            return added
+            if transaction.sequence == state.account(str(transaction.sender)).sequence:
+                # It is next in line, so it can be tried for real. This comes before
+                # it enters the pool, where it could push out somebody else's.
+                state.copy().apply(transaction, self._next_context())
+            return self.mempool.add(transaction, state)
 
     # -- producing blocks --------------------------------------------------------------
 
@@ -419,7 +421,8 @@ class Blockchain:
             miner: Address that receives the reward and the fees.
             message: Short text to leave in the block for posterity.
             workers: Processes that search at the same time.
-            stop: Set it from another thread to abandon the search.
+            stop: Set it from another thread to abandon the search. Several workers
+                do not look at it.
             on_progress: Called regularly during a search with a single worker.
 
         Returns:

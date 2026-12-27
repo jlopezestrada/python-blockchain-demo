@@ -26,7 +26,12 @@ from blockchain_demo.block import (
 from blockchain_demo.config import ChainConfig
 from blockchain_demo.consensus import create_consensus
 from blockchain_demo.crypto import is_contract_address, is_valid_address
-from blockchain_demo.errors import BlockchainError, InvalidBlockError, InvalidTransactionError
+from blockchain_demo.errors import (
+    BlockchainError,
+    InvalidBlockError,
+    InvalidTransactionError,
+    SerializationError,
+)
 from blockchain_demo.state import BlockContext, Receipt, State
 from blockchain_demo.transaction import Transaction
 from blockchain_demo.tree import BlockNode
@@ -133,6 +138,12 @@ class Validator:
         Raises:
             InvalidBlockError: With the first broken rule.
         """
+        try:
+            # Blocks that were built in Python instead of read from JSON have not been
+            # through this check yet, and other nodes would refuse to read them.
+            BlockHeader.from_dict(block.header.to_dict())
+        except SerializationError as error:
+            raise InvalidBlockError("malformed", str(error)) from error
         inspection = _Inspection(self, block, parent, now)
         for issue in inspection.issues():
             raise InvalidBlockError(issue.code, issue.message)

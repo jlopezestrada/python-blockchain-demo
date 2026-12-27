@@ -251,6 +251,10 @@ class Transaction:
         Raises:
             InvalidTransactionError: If a rule is broken.
         """
+        if type(self.type) is not TransactionType:
+            # The text "call" equals TransactionType.CALL without being it, so the
+            # rules about gas and fees would not apply.
+            raise InvalidTransactionError("type must be a TransactionType")
         try:
             # The round trip re-checks types and ranges of transactions that
             # were built in Python instead of read from JSON.

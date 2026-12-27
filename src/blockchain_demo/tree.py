@@ -28,6 +28,8 @@ class BlockNode:
         total_work: Sum of the work of the block and all its ancestors.
         validators: Stakes after the block. Only filled in Proof of Stake chains,
             and kept when the state is dropped.
+        height: Position in the chain. It is counted from the genesis block and not
+            read from the header, which may lie when a broken chain is audited.
     """
 
     block: Block
@@ -36,11 +38,10 @@ class BlockNode:
     receipts: tuple[Receipt, ...] = field(repr=False, default=())
     total_work: int = 0
     validators: tuple[tuple[str, int], ...] = field(repr=False, default=())
+    height: int = field(init=False)
 
-    @property
-    def height(self) -> int:
-        """Position in the chain."""
-        return self.block.height
+    def __post_init__(self) -> None:
+        self.height = 0 if self.parent is None else self.parent.height + 1
 
     def ancestor_at(self, height: int) -> BlockNode:
         """Return the ancestor at a height, which must not be above this node."""

@@ -41,9 +41,13 @@ def canonical_json(value: Any) -> bytes:
         SerializationError: If the value contains anything else.
     """
     _reject_ambiguous(value)
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
-    ).encode("ascii")
+    try:
+        text = json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        )
+    except ValueError:  # Python refuses to write integers of thousands of digits
+        raise SerializationError("an integer is too large to be hashed or stored") from None
+    return text.encode("ascii")
 
 
 def parse_json(text: bytes | str) -> Any:
@@ -112,7 +116,8 @@ def require_int(value: object, name: str, minimum: int = 0, maximum: int = MAX_I
     if type(value) is not int:
         raise SerializationError(f"{name} must be an integer, not {type(value).__name__}")
     if not minimum <= value <= maximum:
-        raise SerializationError(f"{name} must be between {minimum} and {maximum}, got {value}")
+        got = str(value) if abs(value) < 10**20 else "a number of more than 20 digits"
+        raise SerializationError(f"{name} must be between {minimum} and {maximum}, got {got}")
     return value
 
 

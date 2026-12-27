@@ -250,10 +250,11 @@ class State:
             raise InvalidTransactionError("the last validator cannot leave, the chain would stop")
 
     def _transfer(self, transaction: Transaction, charged: Account) -> Receipt:
-        self._set_account(
-            str(transaction.sender), replace(charged, balance=charged.balance - transaction.amount)
-        )
-        self.credit(str(transaction.recipient), transaction.amount)
+        sender, recipient = str(transaction.sender), str(transaction.recipient)
+        if recipient != sender:  # paying yourself only costs the fee
+            self.credit(recipient, transaction.amount)  # first, because it can fail
+            charged = replace(charged, balance=charged.balance - transaction.amount)
+        self._set_account(sender, charged)
         return Receipt(transaction=transaction.hash)
 
     def _move_stake(self, transaction: Transaction, charged: Account) -> Receipt:
