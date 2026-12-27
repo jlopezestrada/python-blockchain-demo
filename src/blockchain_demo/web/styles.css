@@ -431,6 +431,11 @@ figcaption b {
   color: var(--ink-2);
 }
 
+/* An answer under the button that asked for it. */
+.below {
+  margin-top: 1rem;
+}
+
 .verdicts {
   padding: 0;
   list-style: none;

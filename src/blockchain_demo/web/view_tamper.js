@@ -186,7 +186,7 @@ function createStage({ original, steps }, height, seconds, reset) {
       buttons,
       next &&
         button(
-          `Next: ${next.title.toLowerCase()}`,
+          `Next: ${next.title[0].toLowerCase()}${next.title.slice(1)}`,
           () => {
             show(index + 1);
             heading.focus();

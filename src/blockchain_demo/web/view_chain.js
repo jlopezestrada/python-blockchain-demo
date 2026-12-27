@@ -177,7 +177,7 @@ function poolList(transactions) {
 }
 
 function audit() {
-  const result = h("div", { "aria-live": "polite" });
+  const result = h("div", { class: "below", "aria-live": "polite" });
   return h(
     "div",
     null,
