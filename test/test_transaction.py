@@ -15,7 +15,7 @@ from blockchain_demo.wallet import Wallet
 
 ALICE = Wallet.from_demo_name("alice")
 BOB = Wallet.from_demo_name("bob")
-CONTRACT = contract_address(ALICE.address, 0)
+CONTRACT = contract_address("a" * 64)
 CURVE_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
 FIELDS = [field.name for field in dataclasses.fields(Transaction)]

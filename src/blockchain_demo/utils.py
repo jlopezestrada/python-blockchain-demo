@@ -55,12 +55,25 @@ def parse_json(text: bytes | str) -> Any:
 
     Raises:
         SerializationError: If it is not valid JSON, whatever the reason. The
-            standard library reports nesting and size problems differently.
+            standard library reports nesting and size problems differently, and
+            accepts names that appear twice as well as ``NaN``. Programs do not agree
+            on what those mean, and here everybody has to agree.
     """
     try:
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=_unique_names, parse_constant=_reject_constant)
     except (ValueError, RecursionError) as error:
         raise SerializationError(f"not valid JSON: {error}") from error
+
+
+def _unique_names(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("a name appears twice in the same object")
+    return result
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"{name} is not a number")
 
 
 def _reject_ambiguous(value: Any) -> None:

@@ -98,7 +98,7 @@ def test_a_payment_from_the_pool_to_the_ledger(chain, alice, bob):
     assert chain.balance_of(bob.address) == 1_000
 
     block = chain.mine_block(MINER.address, message="first!")
-    assert chain.tip is block
+    assert chain.tip is block is chain.tip_node.block
     assert block.header.message == "first!"
     assert block.proposer == MINER.address
     assert meets_difficulty(block.hash, 16)
@@ -184,9 +184,10 @@ def test_a_proof_that_a_payment_is_in_the_chain(chain, alice, bob):
 @pytest.fixture
 def counter(chain, alice):
     """The address of a counter contract in ``chain``, which has been used once."""
-    chain.add_transaction(alice.deploy(chain, "counter", EXAMPLES["counter"].code))
+    deployment = alice.deploy(chain, "counter", EXAMPLES["counter"].code)
+    chain.add_transaction(deployment)
     mine(chain)
-    address = contract_address(alice.address, 0)
+    address = contract_address(deployment.hash)
     chain.add_transaction(alice.call(chain, address, "increment"))
     mine(chain)
     return address
@@ -197,7 +198,7 @@ def test_a_contract_lives_in_the_chain(chain, counter, alice, bob):
     assert chain.contract(counter).creator == alice.address
     assert chain.contract(counter).storage == {"count": 1}
     with pytest.raises(ContractError, match="there is no contract at"):
-        chain.contract(contract_address(bob.address, 0))
+        chain.contract(contract_address("a" * 64))
     kinds = [str(item.transaction.type) for item in chain.history(counter)]
     assert kinds == ["call", "deploy"]
 
@@ -218,9 +219,10 @@ def test_a_dry_run_sees_the_next_block_and_a_caller(chain, clock, alice, bob):
     code = assemble(
         'CALLER\nPUSH " "\nHEIGHT\nPUSH " "\nTIMESTAMP\nCONCAT\nCONCAT\nCONCAT\nCONCAT\nRETURN'
     )
-    chain.add_transaction(alice.deploy(chain, "world", code))
+    deployment = alice.deploy(chain, "world", code)
+    chain.add_transaction(deployment)
     mine(chain)
-    address = contract_address(alice.address, 0)
+    address = contract_address(deployment.hash)
     now = clock.advance(5_000)
     assert chain.dry_run(address).return_value == f"{address} 2 {now}"
     seen = chain.dry_run(address, caller=bob.address).return_value
@@ -265,7 +267,7 @@ def test_the_next_sequence_counts_what_is_pending(chain, alice, bob):
 
 def test_a_bad_transaction_does_not_get_into_the_pool(chain, alice, bob, pos_chain):
     good = alice.transfer(chain, bob.address, 5)
-    nowhere = contract_address(alice.address, 7)
+    nowhere = contract_address("a" * 64)
     cases = [
         (replace(good, amount=6), "the signature does not match the transaction"),
         (alice.transfer(chain, bob.address, 1_001), "the sender has 1000 coins"),
@@ -301,13 +303,13 @@ def test_a_transaction_that_fails_when_tried_pushes_nobody_out(chain, alice, bob
     ]
     for payment in pending:
         chain.add_transaction(payment)
-    bad = alice.call(chain, contract_address(alice.address, 9), "x", fee=500)
+    bad = alice.call(chain, contract_address("a" * 64), "x", fee=500)
     with pytest.raises(InvalidTransactionError, match="there is no contract"):
         chain.add_transaction(bad)
     assert chain.pending_transactions() == pending
 
     # The same goes for an older payment of the same sender.
-    bad = bob.call(chain, contract_address(alice.address, 9), "x", fee=500, sequence=0)
+    bad = bob.call(chain, contract_address("a" * 64), "x", fee=500, sequence=0)
     with pytest.raises(InvalidTransactionError, match="there is no contract"):
         chain.add_transaction(bad)
     assert chain.pending_transactions() == pending
@@ -315,8 +317,9 @@ def test_a_transaction_that_fails_when_tried_pushes_nobody_out(chain, alice, bob
 
 def test_a_transaction_that_waits_for_another_is_not_tried_yet(chain, alice, bob):
     """Its turn comes after the deployment that is still pending."""
-    chain.add_transaction(alice.deploy(chain, "counter", EXAMPLES["counter"].code))
-    address = contract_address(alice.address, 0)
+    deployment = alice.deploy(chain, "counter", EXAMPLES["counter"].code)
+    chain.add_transaction(deployment)
+    address = contract_address(deployment.hash)
     call = alice.call(chain, address, "increment")
     assert chain.add_transaction(call)
     (block,) = mine(chain)
@@ -374,7 +377,7 @@ def test_the_timestamp_of_a_block(chain, clock):
 
 def test_a_transaction_that_has_become_impossible_is_dropped(chain, alice, bob, caplog):
     """The second one is not tried when it arrives, because it is not next in line."""
-    nowhere = contract_address(alice.address, 9)
+    nowhere = contract_address("a" * 64)
     chain.add_transaction(alice.transfer(chain, bob.address, 1))
     bad = alice.call(chain, nowhere, "x")
     chain.add_transaction(bad)
@@ -476,8 +479,9 @@ def test_mining_with_several_processes(chain, caplog):
     ("miner", "message", "code"),
     [("nobody", "", "bad_proposer"), (MINER.address, "x" * 101, "malformed")],
 )
-def test_a_block_that_nobody_would_accept_is_not_kept(chain, miner, message, code):
+def test_nobody_works_on_a_block_that_would_be_refused(chain, miner, message, code, monkeypatch):
     before = fingerprint(chain)
+    monkeypatch.setattr(blockchain, "search", None)
     with pytest.raises(InvalidBlockError) as refusal:
         chain.mine_block(miner, message=message)
     assert refusal.value.code == code
@@ -642,6 +646,42 @@ def test_a_bad_block_leaves_no_trace(chain, twin, alice, bob):
     assert chain.add_block(honest) is SIDE_BRANCH
 
 
+def test_a_reorganisation_does_not_leave_a_gap_in_the_pool(chain, twin, alice, bob, charlie):
+    """Bob can pay twice only with the coins that Alice sends him. The other branch lacks them."""
+    first = bob.transfer(chain, charlie.address, 800)
+    chain.add_transaction(first)
+    chain.add_transaction(alice.transfer(chain, bob.address, 500))
+    mine(chain)
+    second = bob.transfer(chain, charlie.address, 600)
+    chain.add_transaction(second)
+
+    assert give(chain, mine(twin, 2, miner=RIVAL))[-1] is REORGANISED
+    pending = chain.pending_transactions()
+    assert first in pending  # it comes before the second one, which has to go
+    assert second not in pending
+    assert chain.next_sequence(bob.address) == 1
+    (block,) = mine(chain)
+    assert first in block.transactions
+
+
+def test_another_program_cannot_take_the_address_of_a_contract(chain, twin, alice, bob):
+    """Alice deploys one contract on each branch, and Bob has already paid the first."""
+    honest = alice.deploy(chain, "counter", EXAMPLES["counter"].code)
+    chain.add_transaction(honest)
+    mine(chain)
+    address = contract_address(honest.hash)
+    call = bob.call(chain, address, "increment")
+    chain.add_transaction(call)
+    trap = alice.deploy(twin, "counter", assemble("STOP"))
+    twin.add_transaction(trap)
+    assert give(chain, mine(twin, 2, miner=RIVAL))[-1] is REORGANISED
+
+    assert [contract.address for contract in chain.contracts()] == [contract_address(trap.hash)]
+    (block,) = mine(chain)
+    assert call not in block.transactions
+    assert chain.account(bob.address) == Account(balance=1_000)
+
+
 def test_a_block_from_the_future_is_accepted_when_its_time_comes(chain, twin, clock):
     block = twin.create_block_template(MINER.address, timestamp=clock.now + 5_001)
     block = block.with_seal(nonce=search(block.header.seal_hash, 16).nonce)
@@ -690,7 +730,7 @@ def test_a_reorganisation_moves_everything_to_the_other_branch(
     lost = [block.transactions[1] for block in ours]
     kept = [block.transactions[2] for block in ours[1:]]
     assert here.account(alice.address) == Account(balance=9, sequence=2)
-    assert here.pending_transactions() == [waiting, *kept]
+    assert here.pending_transactions() == [*kept, waiting]
     assert here.next_sequence(bob.address) == depth
     for transaction in lost + kept:
         assert here.find_transaction(transaction.hash) is None
@@ -1007,7 +1047,7 @@ def test_nobody_sees_a_reorganisation_half_done(chain, twin, monkeypatch, name):
     assert chain.add_block(theirs[-1]) is REORGANISED
     for thread in threads:
         thread.join(5)
-    assert seen == [getattr(twin, name)] * 6
+    assert seen == [getattr(twin, name)] * 7
 
 
 def test_many_threads_at_once(config, alice, bob, charlie):

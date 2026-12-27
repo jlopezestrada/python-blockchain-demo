@@ -250,7 +250,7 @@ def test_a_proof_of_work_block_with_a_signature(rules, parent):
 
 @pytest.mark.parametrize(
     "proposer",
-    ["", "nobody", MINER.address[:-1] + "?", contract_address(MINER.address, 0)],
+    ["", "nobody", MINER.address[:-1] + "?", contract_address("a" * 64)],
 )
 def test_the_reward_needs_somebody_to_go_to(rules, parent, proposer):
     block = forge(rules, parent, proposer=proposer)
@@ -314,7 +314,7 @@ def test_a_block_with_too_much_gas(rules, alice, monkeypatch):
     ledger = FixedLedger(rules.config.chain_id, 0)
     deployment = alice.deploy(ledger, "stop", assemble("STOP"), timestamp=5)
     parent = rules.connect(forge(rules, genesis, deployment), genesis, None)
-    contract = contract_address(alice.address, 0)
+    contract = contract_address(deployment.hash)
     calls = [
         alice.call(FixedLedger(rules.config.chain_id, number), contract, fee=fee, timestamp=5)
         for number, fee in ((1, 10), (2, 25))
@@ -423,7 +423,7 @@ def test_the_position_of_the_culprit_is_named(rules, parent, pay):
 def test_payments_that_are_signed_but_impossible(rules, parent, pay, alice):
     """Alice has 947 coins and has sent one transaction. All of these carry her signature."""
     ledger = FixedLedger(rules.config.chain_id)
-    nowhere = contract_address(alice.address, 9)
+    nowhere = contract_address("a" * 64)
     cases = [
         (pay(948), "the sender has 947 coins but needs 948"),
         (pay(947, fee=1), "the sender has 947 coins but needs 948"),

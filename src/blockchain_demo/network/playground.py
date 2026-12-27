@@ -28,7 +28,7 @@ from blockchain_demo.contracts.library import EXAMPLES
 from blockchain_demo.crypto import contract_address
 from blockchain_demo.errors import MiningError, NetworkError, SerializationError
 from blockchain_demo.mining import MiningProgress
-from blockchain_demo.network.api import block_view, tip_node
+from blockchain_demo.network.api import block_view
 from blockchain_demo.network.checks import (
     RequestError,
     not_found,
@@ -229,7 +229,7 @@ class Playground:
                 charlie.transfer(chain, alice.address, 10, fee=1, memo="Coffee", timestamp=second),
                 counter,
             )
-            address = contract_address(alice.address, counter.sequence)
+            address = contract_address(counter.hash)
             add_block(1, charlie, bob.call(chain, address, "increment", timestamp=third))
         finally:
             self._simulated_time = None
@@ -252,7 +252,7 @@ class Playground:
         consensus = chain.validator.consensus
         if not isinstance(consensus, ProofOfStake):
             return None
-        tip = tip_node(chain)
+        tip = chain.tip_node
         length = self.config.target_block_time
         current = max(1, consensus.slot_of(tip, now_ms()))
         return [
@@ -390,7 +390,7 @@ class Playground:
 
 def _member_view(member: Member) -> dict[str, Any]:
     node = member.node
-    tip = tip_node(node.chain)
+    tip = node.chain.tip_node
     return {
         "name": node.name,
         "url": member.server.url,

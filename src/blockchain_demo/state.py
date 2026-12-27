@@ -269,7 +269,7 @@ class State:
 
     def _deploy(self, transaction: Transaction, charged: Account) -> Receipt:
         sender = str(transaction.sender)
-        address = contract_address(sender, transaction.sequence)
+        address = contract_address(transaction.hash)
         self._set_account(sender, replace(charged, balance=charged.balance - transaction.amount))
         self.credit(address, transaction.amount)
         self._set_contract(

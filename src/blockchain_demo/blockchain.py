@@ -159,6 +159,15 @@ class Blockchain:
         with self._lock:
             return self._main[-1].block
 
+    @property
+    def tip_node(self) -> BlockNode:
+        """The tip together with its height, accumulated work and resulting state.
+
+        Asking for them one by one could mix two moments. Do not change the state.
+        """
+        with self._lock:
+            return self._main[-1]
+
     def last_block(self) -> Block:
         """Return the most recent block."""
         return self.tip
@@ -226,9 +235,15 @@ class Blockchain:
             return self.mempool.next_sequence(address, self._tip_state())
 
     def pending_transactions(self) -> list[Transaction]:
-        """Return the transactions that wait for a block."""
+        """Return the transactions that wait for a block, in the order of the miners.
+
+        Those that wait for a missing sequence number come last.
+        """
         with self._lock:
-            return list(self.mempool)
+            ready = list(self.mempool.select(self._tip_state()))
+            everything = list(self.mempool)
+        hashes = {transaction.hash for transaction in ready}
+        return [*ready, *(item for item in everything if item.hash not in hashes)]
 
     def find_transaction(self, transaction_hash: str) -> ConfirmedTransaction | None:
         """Return a transaction of the chain, or ``None`` if it has no confirmation."""
@@ -376,6 +391,10 @@ class Blockchain:
 
         The most profitable transactions of the mempool are executed one by one
         until the block is full. Those that fail are dropped from the mempool.
+
+        Raises:
+            InvalidBlockError: If the proposer is not a valid address or the message
+                is too long.
         """
         with self._lock:
             parent = self._main[-1]
@@ -383,8 +402,6 @@ class Blockchain:
                 max(self._clock(), parent.block.timestamp + 1) if timestamp is None else timestamp
             )
             context = self.validator.context(parent.height + 1, when)
-            state = self._tip_state().copy()
-            chosen = self._select_transactions(state, context)
             draft = BlockHeader(
                 height=context.height,
                 previous_hash=parent.block.hash,
@@ -396,6 +413,9 @@ class Blockchain:
                 message=message,
                 public_key=public_key,
             )
+            self.validator.check_header(draft)
+            state = self._tip_state().copy()
+            chosen = self._select_transactions(state, context)
             coinbase = self.validator.coinbase(draft, chosen)
             state.credit(proposer, coinbase.amount)
             transactions = (coinbase, *chosen)
@@ -430,8 +450,8 @@ class Blockchain:
 
         Raises:
             MiningError: If the chain does not use Proof of Work.
-            InvalidBlockError: If the block was rejected, for instance because
-                ``miner`` is not a valid address.
+            InvalidBlockError: If ``miner`` is not a valid address, or the block was
+                rejected in the end.
         """
         if self.config.is_proof_of_stake:
             raise MiningError("this chain uses Proof of Stake, blocks are forged by validators")
@@ -558,6 +578,8 @@ class Blockchain:
 
     def _reorganise(self, node: BlockNode) -> None:
         """Switch to the branch that ends in ``node``."""
+        pending = list(self.mempool)
+        self.mempool.discard(pending)
         branch = list(takewhile(lambda item: not self._is_main(item), node.ancestors()))
         fork_height = branch[-1].height - 1
         abandoned = self._main[fork_height + 1 :]
@@ -569,11 +591,12 @@ class Blockchain:
         for new in reversed(branch):
             self._side.pop(new.block.hash, None)
             self._append(new)
-        # Payments of the abandoned blocks are not lost, they wait for a new block.
-        for old in abandoned:
-            for transaction in old.block.transactions[1:]:
-                if transaction.hash not in self._locations:
-                    self._restore(transaction)
+        # Payments of the abandoned blocks are not lost, they wait for a new block. They
+        # go back first, because the pending ones of the same senders come after them.
+        undone = [item for old in abandoned for item in old.block.transactions[1:]]
+        for transaction in (*undone, *pending):
+            if transaction.hash not in self._locations:
+                self._restore(transaction)
         logger.info(
             "Chain reorganised at height %d: %d blocks replaced by %d",
             fork_height,

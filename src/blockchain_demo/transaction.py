@@ -28,8 +28,8 @@ from blockchain_demo.contracts.vm import (
 )
 from blockchain_demo.crypto import (
     address_from_public_key,
+    is_account_address,
     is_contract_address,
-    is_valid_address,
     verify,
 )
 from blockchain_demo.errors import (
@@ -251,6 +251,16 @@ class Transaction:
         Raises:
             InvalidTransactionError: If a rule is broken.
         """
+        self.check_fields()
+        if not self.is_coinbase:
+            self._check_signature()
+
+    def check_fields(self) -> None:
+        """Do the cheap part of :meth:`check`, which is everything but the signature.
+
+        Raises:
+            InvalidTransactionError: If a rule is broken.
+        """
         if type(self.type) is not TransactionType:
             # The text "call" equals TransactionType.CALL without being it, so the
             # rules about gas and fees would not apply.
@@ -264,8 +274,6 @@ class Transaction:
             raise
         except BlockchainError as error:
             raise InvalidTransactionError(str(error)) from error
-        if not self.is_coinbase:
-            self._check_signature()
 
     def _check_fields(self) -> None:
         if not self.chain_id:
@@ -283,12 +291,12 @@ class Transaction:
     def _check_coinbase(self) -> None:
         if self.sender is not None or self.fee or self.public_key or self.signature:
             raise InvalidTransactionError("a coinbase has no sender, fee or signature")
-        if not _is_account_address(self.recipient):
+        if not is_account_address(self.recipient):
             raise InvalidTransactionError("a coinbase needs a valid recipient address")
         self._check_data(frozenset())
 
     def _check_transfer(self) -> None:
-        if not _is_account_address(self.recipient):
+        if not is_account_address(self.recipient):
             # Contracts receive coins through CALL, which runs their code. A plain
             # transfer to one would be lost without the contract noticing.
             raise InvalidTransactionError("a transfer needs a valid recipient address")
@@ -322,7 +330,7 @@ class Transaction:
         require_keys(_thaw(self.data), "data", keys)
 
     def _check_signature(self) -> None:
-        if not _is_account_address(self.sender):
+        if not is_account_address(self.sender):
             raise InvalidTransactionError("sender is not a valid address")
         if not is_hex(self.public_key, 66) or not is_hex(self.signature, 128):
             raise InvalidTransactionError("the transaction is not signed")
@@ -366,10 +374,6 @@ _FIELDS = frozenset(
         "signature",
     }
 )
-
-
-def _is_account_address(address: str | None) -> bool:
-    return is_valid_address(address) and not is_contract_address(address)
 
 
 def _optional_address(value: object, name: str) -> str | None:

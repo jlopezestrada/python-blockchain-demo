@@ -5,8 +5,6 @@ from itertools import islice
 import pytest
 
 from blockchain_demo import crypto
-from blockchain_demo.errors import SerializationError
-from blockchain_demo.utils import MAX_INT, canonical_json
 
 P = 2**256 - 2**32 - 977
 N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -590,11 +588,9 @@ def test_address_follows_the_specification():
 
 
 def test_contract_address_follows_the_specification():
-    creator = crypto.address_from_public_key(PUBLIC_KEY)
-    encoded = canonical_json([creator, 3])
-    assert encoded == f'["{creator}",3]'.encode()
-    digest = hashlib.sha256(hashlib.sha256(encoded).digest()).digest()
-    address = crypto.contract_address(creator, 3)
+    deployment = bytes(range(32))
+    digest = hashlib.sha256(hashlib.sha256(deployment).digest()).digest()
+    address = crypto.contract_address(deployment.hex())
     assert crypto.base58check_decode(address) == (0x1C, digest[:20])
     assert crypto.is_valid_address(address)
     assert crypto.is_contract_address(address)
@@ -604,19 +600,17 @@ def test_addresses_are_stable():
     # Changing how addresses are made would orphan the coins of every existing chain.
     creator = crypto.address_from_public_key(crypto.public_key_from_private(key_bytes(1)))
     assert creator == "BLfCr7j2QuJSiofzR3QmCXQA2qFetEK1ir"
-    assert crypto.contract_address(creator, 0) == "Cf1ueRbUSHKZuceVcPM4wz7avNrzwn37A6"
+    assert crypto.contract_address("0" * 64) == "CLQJYuRETbcpzyBBAwQKizExyT9vsoPG2a"
 
 
-def test_contract_addresses_differ_by_creator_and_nonce():
-    creators = [crypto.address_from_public_key(bytes([2]) + key_bytes(x)) for x in range(5)]
-    addresses = {crypto.contract_address(creator, n) for creator in creators for n in range(20)}
-    assert len(addresses) == 100
+def test_contract_addresses_differ_by_deployment():
+    assert len({crypto.contract_address(f"{number:064x}") for number in range(100)}) == 100
 
 
-@pytest.mark.parametrize("nonce", [-1, MAX_INT + 1, True, 1.0, "1", None])
-def test_contract_address_checks_the_sequence_number(nonce):
-    with pytest.raises(SerializationError, match="sequence"):
-        crypto.contract_address("anybody", nonce)
+@pytest.mark.parametrize("junk", ["", "0" * 63, "A" * 64, "0x" + "0" * 62, bytes(32), None, 1])
+def test_a_contract_address_needs_a_hash(junk):
+    with pytest.raises(ValueError, match="hash of the deploying transaction"):
+        crypto.contract_address(junk)
 
 
 @pytest.mark.parametrize("length", [0, 32, 34, 65])
@@ -653,7 +647,7 @@ def test_generated_addresses_are_valid():
         address = crypto.address_from_public_key(public_key)
         assert address.startswith("B")
         assert crypto.is_valid_address(address)
-        contract = crypto.contract_address(address, number)
+        contract = crypto.contract_address(f"{number:064x}")
         assert contract.startswith("C")
         assert crypto.is_contract_address(contract)
 

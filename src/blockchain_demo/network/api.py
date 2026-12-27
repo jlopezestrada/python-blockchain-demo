@@ -42,19 +42,9 @@ MAX_LOCATOR = 200
 # -- the state of the node -------------------------------------------------------------
 
 
-def tip_node(chain: Blockchain) -> BlockNode:
-    """Return the tree node of the tip.
-
-    It joins height, work and state of one moment, while asking for them one by one could
-    mix two moments. The consensus rules also work on it.
-    """
-    with chain._lock:
-        return chain._main[-1]
-
-
 def status(node: Node, *, playground: bool = False) -> dict[str, Any]:
     """Summarise the node. Other nodes and the web interface ask for it all the time."""
-    chain, config, tip = node.chain, node.chain.config, tip_node(node.chain)
+    chain, config, tip = node.chain, node.chain.config, node.chain.tip_node
     production = node.production
     return {
         "node_id": node.id,
@@ -241,17 +231,9 @@ def proof(node: Node, transaction_hash: str) -> dict[str, Any]:
 
 def mempool(node: Node) -> dict[str, Any]:
     """Return the pending transactions, those that a miner would pick first at the top."""
-    chain = node.chain
-    with chain._lock:
-        ready = list(chain.mempool.select(_state_of(tip_node(chain))))
-        everything = list(chain.mempool)
-    # Transactions that come after a gap in the sequence numbers cannot be mined yet.
-    hashes = {item.hash for item in ready}
-    ordered = [*ready, *(item for item in everything if item.hash not in hashes)]
+    pending = node.chain.pending_transactions()[:MAX_PENDING]
     return {
-        "transactions": [
-            {"hash": item.hash, "transaction": item.to_dict()} for item in ordered[:MAX_PENDING]
-        ]
+        "transactions": [{"hash": item.hash, "transaction": item.to_dict()} for item in pending]
     }
 
 
@@ -282,7 +264,7 @@ def _contract_names(state: State) -> dict[str, str]:
 
 def accounts(node: Node) -> dict[str, Any]:
     """Return the accounts with coins or history, the richest first."""
-    state = _state_of(tip_node(node.chain))
+    state = _state_of(node.chain.tip_node)
     names = _contract_names(state)
     richest = sorted(state.accounts(), key=lambda item: (-item[1].balance - item[1].stake, item[0]))
     return {
@@ -294,7 +276,7 @@ def account(node: Node, address: str) -> dict[str, Any]:
     """Return everything about one address, with its most recent transactions first."""
     require_address(address, "the account")
     chain = node.chain
-    state = _state_of(tip_node(chain))
+    state = _state_of(chain.tip_node)
     pending = [
         pending_view(item)
         for item in reversed(chain.pending_transactions())

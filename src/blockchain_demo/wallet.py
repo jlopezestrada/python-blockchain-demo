@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -36,6 +37,8 @@ from blockchain_demo.utils import (
     require_keys,
     sha256,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CALL_FEE = 10
 """Pays for 1,000 gas, enough for one call of any of the example contracts."""
@@ -256,11 +259,19 @@ class Keystore:
         self.directory = directory
 
     def list(self) -> list[StoredWallet]:
-        """Return the stored wallets, by name."""
+        """Return the stored wallets, by name.
+
+        Files that are not wallets are skipped with a warning. An address is shown as
+        the file has it: only :meth:`load`, which knows the passphrase, can detect
+        that somebody has altered it.
+        """
         found = []
         for path in sorted(self.directory.glob("*.json")):
             # The name of the file counts, as in load(). It may have been renamed.
-            found.append(StoredWallet(path.stem, self.address_of(path.stem)))
+            try:
+                found.append(StoredWallet(path.stem, self.address_of(path.stem)))
+            except WalletError as error:
+                logger.warning("Skipping %s: %s", path, error)
         return found
 
     def save(self, name: str, wallet: Wallet, passphrase: str) -> StoredWallet:
@@ -268,6 +279,7 @@ class Keystore:
 
         Raises:
             WalletError: If the name is not acceptable or already taken.
+            OSError: If the file cannot be written. Nothing is left behind then.
         """
         path = self._path(name)
         salt = secrets.token_bytes(16)
@@ -286,9 +298,15 @@ class Keystore:
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             raise WalletError(f"there is already a wallet called {name!r}") from None
-        with os.fdopen(descriptor, "w", encoding="ascii") as file:
-            json.dump(content, file, indent=2)
-            file.write("\n")
+        try:
+            with os.fdopen(descriptor, "w", encoding="ascii") as file:
+                json.dump(content, file, indent=2)
+                file.write("\n")
+                file.flush()
+                os.fsync(file.fileno())
+        except BaseException:
+            path.unlink(missing_ok=True)  # half a wallet would only block its name
+            raise
         return StoredWallet(name, wallet.address)
 
     def load(self, name: str, passphrase: str) -> Wallet:

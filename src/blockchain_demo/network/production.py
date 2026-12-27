@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from blockchain_demo.block import Block
 from blockchain_demo.blockchain import Blockchain
-from blockchain_demo.crypto import is_contract_address, is_valid_address
+from blockchain_demo.crypto import is_account_address
 from blockchain_demo.errors import BlockchainError, MiningError
 from blockchain_demo.mining import MiningProgress, ProgressCallback
 from blockchain_demo.wallet import Wallet
@@ -110,7 +110,7 @@ class Producer:
             if not self._wallets:
                 raise MiningError("forging blocks needs the wallet of a validator")
             miner = None
-        elif not is_valid_address(miner) or is_contract_address(miner):
+        elif not is_account_address(miner):
             raise MiningError("mining needs the address of an account for the rewards")
         self.stop()
         with self._control:

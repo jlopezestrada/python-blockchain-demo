@@ -29,7 +29,7 @@ import secrets
 from collections.abc import Iterator
 from functools import lru_cache
 
-from blockchain_demo.utils import canonical_json, require_int, sha256
+from blockchain_demo.utils import is_hex, sha256
 
 # --- The curve ---------------------------------------------------------------
 # The parameters of secp256k1 are public constants (SEC 2, section 2.4.1).
@@ -357,23 +357,28 @@ def address_from_public_key(public_key: bytes) -> str:
     return _hash_to_address(_ACCOUNT_VERSION, public_key)
 
 
-def contract_address(creator: str, sequence: int) -> str:
+def contract_address(deployment: str) -> str:
     """Return the address of a contract, which always starts with ``C``.
 
-    A contract has no private key. Its address follows from who created it and
-    from the sequence number of the deploying transaction. An account never uses
-    one twice, so the address is unique, and everybody computes the same one.
+    A contract has no private key. Its address follows from the hash of the
+    transaction that deploys it, and therefore also from its code. If the chain is
+    reorganised and another program is deployed instead, that one gets another
+    address, so nobody can end up paying the wrong contract.
 
     Args:
-        creator: Address of the account that deploys the contract.
-        sequence: Sequence number of the deploying transaction.
+        deployment: Hash of the deploying transaction, in hex.
 
     Raises:
-        SerializationError: If the sequence number is not an integer in range.
+        ValueError: If it is not a hash.
     """
-    return _hash_to_address(
-        _CONTRACT_VERSION, canonical_json([creator, require_int(sequence, "sequence")])
-    )
+    if not is_hex(deployment, 64):
+        raise ValueError("a contract address needs the hash of the deploying transaction")
+    return _hash_to_address(_CONTRACT_VERSION, bytes.fromhex(deployment))
+
+
+def is_account_address(address: object) -> bool:
+    """Tell whether ``address`` is well formed and belongs to a key, not to a contract."""
+    return is_valid_address(address) and not is_contract_address(address)
 
 
 def is_valid_address(address: object) -> bool:

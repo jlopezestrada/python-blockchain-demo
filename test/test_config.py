@@ -158,7 +158,7 @@ def test_inconsistent_rules_are_refused(changes, message):
 
 @pytest.mark.parametrize("field", ["allocations", "stakes"])
 def test_contracts_cannot_have_coins_before_they_exist(field):
-    address = contract_address(ALICE, 0)
+    address = contract_address("a" * 64)
     with pytest.raises(ConfigError, match=f"^{field} has an invalid address: '{address}'$"):
         ChainConfig(**{"consensus": "pos", "stakes": {ALICE: 1}, field: {address: 1}})
 

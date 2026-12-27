@@ -39,7 +39,7 @@ def person(number: int) -> str:
 
 
 ALICE, BOB, CAROL, MALLORY = (person(number) for number in range(1, 5))
-SOME_CONTRACT = contract_address(ALICE, 99)
+SOME_CONTRACT = contract_address("a" * 64)
 
 
 class RevertedError(Exception):
@@ -54,7 +54,7 @@ class Host:
 
     def __init__(self, name: str) -> None:
         self.example: ContractExample = EXAMPLES[name]
-        self.address = contract_address(ALICE, 0)
+        self.address = contract_address("b" * 64)
         self.storage: dict[str, Value] = {}
         self.balances = {**dict.fromkeys((ALICE, BOB, CAROL, MALLORY), 1000), self.address: 0}
         self.height = 1

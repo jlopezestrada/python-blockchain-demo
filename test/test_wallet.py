@@ -15,7 +15,7 @@ from blockchain_demo.utils import sha256
 from blockchain_demo.wallet import Keystore, StoredWallet, Wallet
 
 CURVE_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-CONTRACT = contract_address(Wallet.from_demo_name("alice").address, 0)
+CONTRACT = contract_address("a" * 64)
 
 
 class FakeLedger:
@@ -360,10 +360,32 @@ def test_every_field_of_the_file_is_protected(field, keystore, saved_text):
 def test_malformed_fields(changes, message, keystore, saved_text):
     path = keystore.directory / "alice.json"
     path.write_text(json.dumps({**json.loads(saved_text), **changes}))
-    for read in (lambda: keystore.load("alice", SECRET), keystore.list):
+    for read in (lambda: keystore.load("alice", SECRET), lambda: keystore.address_of("alice")):
         with pytest.raises(WalletError) as caught:
             read()
         assert str(caught.value) == f"{path} {message}"
+
+
+def test_the_list_skips_what_is_not_a_wallet(keystore, alice, caplog):
+    (keystore.directory / "alice2.json").write_text("{}")
+    (keystore.directory / "My notes.json").write_text("{}")
+    assert keystore.list() == [StoredWallet("alice", alice.address)]
+    assert [record.levelname for record in caplog.records] == ["WARNING"] * 2
+    assert "My notes.json: a wallet name has up to 32" in caplog.text
+    assert "alice2.json cannot be read" in caplog.text
+
+
+def test_a_full_disk_leaves_nothing_behind(keystore, bob, monkeypatch):
+    def fail(descriptor):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(OSError, match="No space left"):
+        keystore.save("bob", bob, SECRET)
+    monkeypatch.undo()
+    assert [path.name for path in keystore.directory.iterdir()] == ["alice.json"]
+    keystore.save("bob", bob, SECRET)
+    assert keystore.load("bob", SECRET) == bob
 
 
 @pytest.mark.parametrize(

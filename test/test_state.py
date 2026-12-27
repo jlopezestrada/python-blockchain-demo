@@ -20,7 +20,7 @@ from blockchain_demo.transaction import Transaction, TransactionType
 from blockchain_demo.utils import MAX_INT, hash_object
 
 ALICE, BOB, CAROL = (base58check_encode(0x19, bytes([number]) * 20) for number in (1, 2, 3))
-NOWHERE = contract_address(CAROL, 1_000)
+NOWHERE = contract_address("a" * 64)
 
 POW = BlockContext(height=7, timestamp=1_234)
 POS = BlockContext(height=7, timestamp=1_234, staking=True)
@@ -406,7 +406,7 @@ def test_the_last_validator_cannot_leave_but_can_reduce_the_stake():
 def test_a_deployment_creates_the_contract_with_its_coins(state):
     transaction = deploy(ALICE, 100)
     receipt = state.apply(transaction, POW)
-    address = contract_address(ALICE, 0)
+    address = contract_address(transaction.hash)
     assert receipt == Receipt(
         transaction=transaction.hash, gas_used=transaction.size, contract=address
     )

@@ -25,7 +25,7 @@ from blockchain_demo.block import (
 )
 from blockchain_demo.config import ChainConfig
 from blockchain_demo.consensus import create_consensus
-from blockchain_demo.crypto import is_contract_address, is_valid_address
+from blockchain_demo.crypto import is_account_address
 from blockchain_demo.errors import (
     BlockchainError,
     InvalidBlockError,
@@ -58,6 +58,9 @@ class BlockReport:
     height: int
     hash: str
     issues: tuple[Issue, ...]
+
+
+_BAD_PROPOSER = ("bad_proposer", "the proposer is not a valid address")
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,16 +141,26 @@ class Validator:
         Raises:
             InvalidBlockError: With the first broken rule.
         """
-        try:
-            # Blocks that were built in Python instead of read from JSON have not been
-            # through this check yet, and other nodes would refuse to read them.
-            BlockHeader.from_dict(block.header.to_dict())
-        except SerializationError as error:
-            raise InvalidBlockError("malformed", str(error)) from error
+        self.check_header(block.header)
         inspection = _Inspection(self, block, parent, now)
         for issue in inspection.issues():
             raise InvalidBlockError(issue.code, issue.message)
         return inspection.node()
+
+    def check_header(self, header: BlockHeader) -> None:
+        """Check what is worth knowing before anybody works on the seal of a block.
+
+        Raises:
+            InvalidBlockError: If the header is malformed or nobody could be paid.
+        """
+        try:
+            # Blocks that were built in Python instead of read from JSON have not been
+            # through this check yet, and other nodes would refuse to read them.
+            BlockHeader.from_dict(header.to_dict())
+        except SerializationError as error:
+            raise InvalidBlockError("malformed", str(error)) from error
+        if not is_account_address(header.proposer):
+            raise InvalidBlockError(*_BAD_PROPOSER)
 
     def audit(self, blocks: Sequence[Block]) -> ValidationReport:
         """Validate a complete chain from its first block and report every problem."""
@@ -290,9 +303,8 @@ class _Inspection:
             yield Issue(*problem)
 
     def _check_body(self) -> Iterator[Issue]:
-        proposer = self.header.proposer
-        if not is_valid_address(proposer) or is_contract_address(proposer):
-            yield Issue("bad_proposer", "the proposer is not a valid address")
+        if not is_account_address(self.header.proposer):
+            yield Issue(*_BAD_PROPOSER)
         transactions = self.block.transactions
         if self.block.compute_merkle_root() != self.header.merkle_root:
             yield Issue("bad_merkle_root", "the transactions are not those the header commits to")

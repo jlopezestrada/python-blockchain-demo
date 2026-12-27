@@ -12,7 +12,7 @@ from itertools import count
 
 from blockchain_demo.errors import InvalidTransactionError
 from blockchain_demo.state import State
-from blockchain_demo.transaction import Transaction
+from blockchain_demo.transaction import Transaction, TransactionType
 
 MAX_POOL_SIZE = 5_000
 MAX_PENDING_PER_SENDER = 50
@@ -89,6 +89,7 @@ class Mempool:
         """
         if transaction.is_coinbase or transaction.sender is None:
             raise InvalidTransactionError("only the producer of a block can create coins")
+        transaction.check_fields()
         if transaction.chain_id != self.chain_id:
             raise InvalidTransactionError(
                 f"the transaction is for chain {transaction.chain_id!r}, not {self.chain_id!r}"
@@ -106,30 +107,45 @@ class Mempool:
             )
         if transaction.sequence >= account.sequence + MAX_PENDING_PER_SENDER:
             raise InvalidTransactionError(
-                f"sequence {transaction.sequence} is too far ahead of {account.sequence}"
+                f"sequence number {transaction.sequence} is too far ahead of {account.sequence}"
             )
         replaced = queue.get(transaction.sequence)
         if replaced is not None and transaction.fee <= replaced.fee:
             raise InvalidTransactionError(
-                f"sequence {transaction.sequence} is taken by a pending transaction;"
+                f"sequence number {transaction.sequence} is taken by a pending transaction;"
                 f" offer a fee above {replaced.fee} to replace it"
             )
-        committed = sum(
-            pending.cost for sequence, pending in queue.items() if sequence != transaction.sequence
-        )
+        others = [
+            pending for sequence, pending in queue.items() if sequence != transaction.sequence
+        ]
+        committed = sum(pending.cost for pending in others)
         if committed + transaction.cost > account.balance:
             raise InvalidTransactionError(
                 f"the sender has {account.balance} coins, {committed} of them committed to"
                 f" pending transactions, and needs {transaction.cost}"
             )
+        if transaction.type is TransactionType.UNSTAKE:
+            # It costs nothing but its fee, so without this check anybody could fill
+            # the pool for free with withdrawals of coins that were never staked.
+            staked = account.stake + sum(
+                pending.amount for pending in others if pending.type is TransactionType.STAKE
+            )
+            if transaction.amount > staked:
+                raise InvalidTransactionError(
+                    f"the sender has {staked} coins staked, not {transaction.amount}"
+                )
 
     def _make_room(self, transaction: Transaction) -> None:
         """Drop the least attractive transaction, if the new one pays more."""
         # Only the last transaction of each sender can go without leaving a gap
         # that would block the ones after it.
-        last_ones = [queue[max(queue)] for queue in self._by_sender.values()]
-        worst = min(last_ones, key=lambda item: (item.fee, -self._arrival[item.hash]))
-        if worst.fee >= transaction.fee or worst.sender == transaction.sender:
+        last_ones = [
+            queue[max(queue)]
+            for sender, queue in self._by_sender.items()
+            if sender != transaction.sender
+        ]
+        worst = min(last_ones, key=lambda item: (item.fee, -self._arrival[item.hash]), default=None)
+        if worst is None or worst.fee >= transaction.fee:
             raise InvalidTransactionError("the pool is full and the fee is too low to get in")
         self._remove(worst)
 

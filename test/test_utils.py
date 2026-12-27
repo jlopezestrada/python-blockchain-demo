@@ -112,8 +112,15 @@ def test_parse_json_reads_text_and_bytes(text):
         "[" * 200_000,
         '{"a":' * 200_000,
         "9" * 5_000,
+        '{"a": NaN}',
+        "-Infinity",
+        '{"amount": 1, "amount": 1000}',
+        '[{"a": {"b": 1, "b": 1}}]',
     ],
-    ids=["empty", "no-bytes", "open", "quotes", "rest", "not-utf8", "lists", "objects", "digits"],
+    ids=[
+        *("empty", "no-bytes", "open", "quotes", "rest", "not-utf8", "lists", "objects", "digits"),
+        *("nan", "infinity", "twice", "twice-inside"),
+    ],
 )
 def test_parse_json_has_a_single_kind_of_error(text):
     with pytest.raises(SerializationError, match=r"^not valid JSON: "):

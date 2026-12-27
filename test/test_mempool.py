@@ -12,7 +12,7 @@ from blockchain_demo.wallet import Wallet
 ALICE = Wallet.from_demo_name("alice")
 BOB = Wallet.from_demo_name("bob")
 CHARLIE = Wallet.from_demo_name("charlie")
-CONTRACT = contract_address(ALICE.address, 0)
+CONTRACT = contract_address("a" * 64)
 
 
 class Here:
@@ -93,6 +93,15 @@ def test_nobody_can_send_a_block_reward(pool, state):
     assert refusal(pool, replace(coinbase, sender=ALICE.address), state) == message
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [{"fee": "5"}, {"sequence": None}, {"amount": 1.0}, {"amount": 0}, {"type": "transfer"}],
+)
+def test_mistakes_of_a_program_are_refused_like_any_other(pool, state, changes):
+    with pytest.raises(InvalidTransactionError):
+        pool.check(replace(pay(ALICE, 0), **changes), state)
+
+
 def test_transactions_of_other_chains_are_refused(pool, state):
     payment = pay(ALICE, 0)
     pool.chain_id = "there"
@@ -138,13 +147,13 @@ def test_used_sequence_numbers_are_refused(pool, state):
 
 def test_there_is_a_limit_for_the_transactions_of_one_sender(pool, state):
     confirm(state, pay(ALICE, 0), pay(ALICE, 1))
-    assert refusal(pool, pay(ALICE, 52), state) == "sequence 52 is too far ahead of 2"
+    assert refusal(pool, pay(ALICE, 52), state) == "sequence number 52 is too far ahead of 2"
     assert pool.add(pay(ALICE, 51), state)
     for sequence in range(2, 51):
         assert pool.add(pay(ALICE, sequence), state)
     assert len(pool) == 50
     assert pool.next_sequence(ALICE.address, state) == 52
-    assert refusal(pool, pay(ALICE, 52), state) == "sequence 52 is too far ahead of 2"
+    assert refusal(pool, pay(ALICE, 52), state) == "sequence number 52 is too far ahead of 2"
     assert pool.add(pay(BOB, 0), state)
 
 
@@ -170,7 +179,7 @@ def test_a_higher_fee_replaces_a_pending_transaction(pool, state):
     slow, fast = pay(ALICE, 0, fee=2), pay(ALICE, 0, fee=3, memo="hurry")
     pool.add(slow, state)
     pool.add(pay(ALICE, 1), state)
-    taken = "sequence 0 is taken by a pending transaction; offer a fee above 2 to replace it"
+    taken = "sequence number 0 is taken by a pending transaction; offer a fee above 2 to replace it"
     assert refusal(pool, pay(ALICE, 0, fee=1), state) == taken
     assert refusal(pool, pay(ALICE, 0, fee=2, memo="same fee"), state) == taken
     assert pool.add(fast, state)
@@ -203,7 +212,8 @@ def test_nobody_can_promise_more_than_they_have(pool, state):
     assert pool.add(pay(BOB, 0, amount=100), state)
 
 
-def test_unstaking_only_commits_the_fee(pool, state):
+def test_unstaking_only_commits_the_fee(pool):
+    state = State.genesis({ALICE.address: 100}, {ALICE.address: 5_000})
     assert pool.add(ALICE.unstake(Here, 5_000, fee=100, sequence=0, timestamp=0), state)
     assert refusal(pool, pay(ALICE, 1), state) == (
         "the sender has 100 coins, 100 of them committed to pending transactions, and needs 1"
@@ -212,6 +222,16 @@ def test_unstaking_only_commits_the_fee(pool, state):
 
 def test_an_empty_account_cannot_fill_the_pool(pool):
     assert refusal(pool, pay(ALICE, 0), State()).startswith("the sender has 0 coins")
+    for sequence in (0, 1):
+        withdrawal = ALICE.unstake(Here, 1, fee=0, sequence=sequence, timestamp=0)
+        assert refusal(pool, withdrawal, State()) == "the sender has 0 coins staked, not 1"
+
+
+def test_coins_can_be_withdrawn_right_after_staking_them(pool, state):
+    pool.add(ALICE.stake(Here, 30, sequence=0, timestamp=0), state)
+    too_much = ALICE.unstake(Here, 31, sequence=1, timestamp=0)
+    assert refusal(pool, too_much, state) == "the sender has 30 coins staked, not 31"
+    assert pool.add(ALICE.unstake(Here, 30, sequence=1, timestamp=0), state)
 
 
 # --- A full pool ----------------------------------------------------------------------
@@ -256,11 +276,13 @@ def test_among_equal_fees_the_newest_one_is_dropped(state):
 
 def test_a_sender_does_not_push_out_their_own_transactions(small_pool, state):
     # Dropping number 1 to let number 2 in would leave a gap in front of it.
-    waiting = [pay(ALICE, 0, fee=3), pay(ALICE, 1, fee=1), pay(BOB, 0, fee=2)]
+    waiting = [pay(BOB, 0, fee=2), pay(ALICE, 0, fee=3), pay(ALICE, 1, fee=1)]
     for transaction in waiting:
         small_pool.add(transaction, state)
-    refusal(small_pool, pay(ALICE, 2, fee=9), state)
-    assert list(small_pool) == waiting
+    third, fourth = pay(ALICE, 2, fee=9), pay(ALICE, 3, fee=9)
+    assert small_pool.add(third, state)
+    assert list(small_pool) == [*waiting[1:], third]
+    refusal(small_pool, fourth, state)  # now everything belongs to Alice
 
 
 def test_replacing_needs_no_room(small_pool, state):

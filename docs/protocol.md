@@ -21,7 +21,7 @@ another language. For the ideas behind it, read the [guide](guide.md) first.
 | Public key | 33 bytes, compressed SEC 1 |
 | Signature | 64 bytes, `r` then `s`; ECDSA over SHA-256 with the nonce of RFC 6979 and low `s` |
 | Account address | Base58Check with version `0x19` of the first 20 bytes of SHA-256(SHA-256(public key)); starts with `B` |
-| Contract address | Base58Check with version `0x1c` of the first 20 bytes of the double SHA-256 of canonical `[creator, sequence]`; starts with `C` |
+| Contract address | Base58Check with version `0x1c` of the first 20 bytes of the double SHA-256 of the 32-byte hash of the deploying transaction; starts with `C` |
 
 ## Transactions
 

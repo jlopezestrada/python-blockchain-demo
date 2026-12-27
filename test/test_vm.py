@@ -34,8 +34,8 @@ from blockchain_demo.utils import MAX_INT
 ALICE = base58check_encode(0x19, bytes([1]) * 20)
 BOB = base58check_encode(0x19, bytes([2]) * 20)
 CAROL = base58check_encode(0x19, bytes([3]) * 20)
-CONTRACT = contract_address(ALICE, 0)
-OTHER_CONTRACT = contract_address(ALICE, 1)
+CONTRACT = contract_address("a" * 64)
+OTHER_CONTRACT = contract_address("b" * 64)
 
 
 def run(

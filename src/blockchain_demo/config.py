@@ -15,7 +15,7 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import Any
 
-from blockchain_demo.crypto import is_contract_address, is_valid_address
+from blockchain_demo.crypto import is_account_address
 from blockchain_demo.errors import ConfigError, SerializationError
 from blockchain_demo.utils import MAX_INT, hash_object, require_int, require_keys, require_str
 
@@ -99,7 +99,7 @@ class ChainConfig:
             raise ConfigError("retarget_interval needs at least 2 blocks to measure a duration")
         for name, balances in (("allocations", self.allocations), ("stakes", self.stakes)):
             for address, amount in balances.items():
-                if not is_valid_address(address) or is_contract_address(address):
+                if not is_account_address(address):
                     raise ConfigError(f"{name} has an invalid address: {address!r}")
                 require_int(amount, f"{name} of {address}", 1)
         if sum(self.allocations.values()) + sum(self.stakes.values()) > MAX_SUPPLY:
