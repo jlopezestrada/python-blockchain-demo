@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Look inside a small blockchain that runs on this computer." />
+    <title>Blockchain demo</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" id="skip" href="#main">Skip to the content</a>
+    <header class="masthead">
+      <a class="title" href="#/">Blockchain demo</a>
+      <nav aria-label="Main">
+        <ul id="navigation">
+          <li><a href="#/">Chain</a></li>
+          <li><a href="#/send">Send</a></li>
+          <li><a href="#/tamper">Tamper lab</a></li>
+          <li><a href="#/network">Network</a></li>
+          <li><a href="#/contracts">Contracts</a></li>
+          <li><a href="#/learn">Learn</a></li>
+        </ul>
+      </nav>
+      <p class="facts" id="facts"></p>
+    </header>
+    <div id="alarm" role="status"></div>
+    <main id="main" tabindex="-1">
+      <noscript>This page draws the chain with JavaScript. Please switch it on.</noscript>
+    </main>
+    <footer class="colophon">
+      <p>
+        A teaching project. The coins are worth nothing, and the keys of the demonstration wallets
+        are public knowledge. Nothing on this page leaves your computer.
+      </p>
+    </footer>
+  </body>
+</html>
