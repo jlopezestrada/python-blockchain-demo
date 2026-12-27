@@ -1,0 +1,35 @@
+# A real network: three nodes in three containers that only share a cable.
+#
+#   docker compose up        start it and watch the blocks arrive
+#   docker compose stop b    unplug a node; "start b" brings it back, and it catches up
+#   docker compose down      the end. The chains are kept nowhere
+#
+# The API of node a is at http://localhost:8001/api/status, that of b at 8002 and c at 8003.
+
+x-node: &node
+  build: .
+  image: blockchain-demo
+  # A new node copies the rules from its peer, so it has to wait until the peer is there.
+  restart: on-failure
+
+services:
+  a:
+    <<: *node
+    # The miners are the demonstration wallets alice and bob. Everybody knows their keys.
+    command: >-
+      node --name a --host 0.0.0.0 --url http://a:8000
+      --difficulty 4 --block-time 5
+      --mine BJr8CdtjSn4wvAAoFNF9ukAapAXgiWshwD
+    ports: ["127.0.0.1:8001:8000"]
+  b:
+    <<: *node
+    command: >-
+      node --name b --host 0.0.0.0 --url http://b:8000 --peer http://a:8000
+      --mine BJLRyuK249pM15dujcEXBM6upsvEbdAKxu
+    ports: ["127.0.0.1:8002:8000"]
+    depends_on: [a]
+  c:
+    <<: *node
+    command: node --name c --host 0.0.0.0 --url http://c:8000 --peer http://b:8000 --peer http://a:8000
+    ports: ["127.0.0.1:8003:8000"]
+    depends_on: [b]

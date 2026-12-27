@@ -112,8 +112,8 @@ once.
 Transactions wait in the **mempool** until a miner picks them. Space is limited, so miners start with
 the highest fees.
 
-**Exercise.** Send three payments with different fees in the web interface, look at the mempool, and
-mine a block. Then try to pay more than you have.
+**Exercise.** Send three payments with different fees in the web interface, look at the list of those that
+wait, and mine a block. Then try to pay more than you have.
 
 ## 7. A network, forks and confirmations
 
@@ -125,15 +125,20 @@ the other branch switch.
 python main.py network
 ```
 
-Or with real nodes, one in each terminal:
+Or with real nodes, each in its own terminal. The first two compete for the blocks, and the third one
+only watches them:
 
 ```bash
-python main.py node --port 8001
-python main.py node --port 8002 --peer http://127.0.0.1:8001
-python main.py node --port 8003 --peer http://127.0.0.1:8001
+python main.py wallet new ana
+python main.py wallet new berta
+python main.py node --port 8001 --mine ana --block-time 5
+python main.py node --port 8002 --mine berta --peer http://127.0.0.1:8001
+python main.py node --port 8003 --peer http://127.0.0.1:8001 --peer http://127.0.0.1:8002
 ```
 
-**Exercise.** In the Network view, cut the link of one node, spend the same coins on both sides, mine a
+`docker compose up` does the same in three containers.
+
+**Exercise.** On the network page of the web interface, cut the line of one node, spend the same coins on both sides, mine a
 different number of blocks on each, and join them again. Which payment survives? How many
 confirmations would you wait for before you hand over a car?
 

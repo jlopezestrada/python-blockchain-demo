@@ -168,3 +168,6 @@ CLAUDE.md
 
 # LLM generated documentation
 docs/ai-gen/
+
+# Chains of nodes that run in this directory
+/data/
