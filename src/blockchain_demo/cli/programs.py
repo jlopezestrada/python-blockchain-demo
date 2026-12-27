@@ -8,6 +8,7 @@ import time
 import webbrowser
 from collections.abc import Iterator, Mapping
 from contextlib import nullcontext
+from itertools import count
 from typing import Any
 
 from blockchain_demo.block import Block
@@ -23,7 +24,7 @@ from blockchain_demo.demos.console import (
     table,
 )
 from blockchain_demo.demos.mining import announce_difficulty, explain_difficulty
-from blockchain_demo.errors import ConfigError
+from blockchain_demo.errors import ConfigError, NetworkError, UnreachableError
 from blockchain_demo.network.client import NodeClient
 from blockchain_demo.network.node import Node
 from blockchain_demo.network.playground import Playground
@@ -38,6 +39,8 @@ DEFAULT_STAKE = 100
 """Coins that the validator of a new chain stakes when nobody else has a stake."""
 LOOK_INTERVAL = 0.5
 """Seconds between two looks at the chain, to print what is new."""
+RETRY_LOOKS = 20
+"""Looks at the chain between two attempts to reach a peer that does not answer."""
 
 _RULE_NAMES = {
     "consensus": "--consensus",
@@ -119,12 +122,11 @@ def run_node(arguments: argparse.Namespace) -> int:
         try:
             server.start()
             node.start()
-            for url in arguments.peer:
-                node.add_peer(url)
-            _introduce(node, server.url, miner)
+            missing = _add_peers(node, arguments.peer)
+            _introduce(node, server.url, miner, missing)
             if miner or wallets:
                 node.start_production(miner)
-            _follow(chain, tip)
+            _follow(node, tip, missing)
         finally:
             node.stop()
             server.stop()
@@ -174,7 +176,18 @@ def _check_producer(config: ChainConfig, miner: str | None, validator: str | Non
         raise ConfigError("this chain uses Proof of Work: use --mine instead of --validator")
 
 
-def _introduce(node: Node, url: str, miner: str | None) -> None:
+def _add_peers(node: Node, urls: list[str]) -> list[str]:
+    """Connect to other nodes and return those that do not answer yet."""
+    missing = []
+    for url in urls:
+        try:
+            node.add_peer(url)
+        except UnreachableError:
+            missing.append(url)
+    return missing
+
+
+def _introduce(node: Node, url: str, miner: str | None, missing: list[str]) -> None:
     producer = miner or ", ".join(node.wallets) or "the other nodes"
     print(f"The node {printable(node.name)!r} is running. Press Ctrl+C to stop it.\n")
     table(
@@ -187,6 +200,8 @@ def _introduce(node: Node, url: str, miner: str | None) -> None:
             ("blocks by", producer),
         ],
     )
+    for peer in missing:
+        print(f"\n{printable(peer)} does not answer. The node will keep trying.")
     print("\nNew blocks:", flush=True)
 
 
@@ -200,10 +215,13 @@ def _describe_rules(config: ChainConfig) -> str:
     return difficulty
 
 
-def _follow(chain: Blockchain, last: Block) -> None:
+def _follow(node: Node, last: Block, missing: list[str]) -> None:
     """Print the blocks after ``last`` as they arrive, until Ctrl+C is pressed."""
-    while True:
+    chain = node.chain
+    for look in count(1):
         time.sleep(LOOK_INTERVAL)
+        if missing and look % RETRY_LOOKS == 0:
+            missing = _retry(node, missing)
         for block in _blocks_after(chain, last):
             if block.height <= last.height:
                 print(f"  reorganised from height {block.height} on:")
@@ -214,6 +232,21 @@ def _follow(chain: Blockchain, last: Block) -> None:
                 flush=True,
             )
             last = block
+
+
+def _retry(node: Node, urls: list[str]) -> list[str]:
+    """Try to reach the missing peers again and return those that still do not answer."""
+    missing = []
+    for url in urls:
+        try:
+            node.add_peer(url)
+        except UnreachableError:
+            missing.append(url)
+        except NetworkError as error:
+            print(f"  {printable(url)} is left out: {printable(str(error))}", flush=True)
+        else:
+            print(f"  {printable(url)} answers now", flush=True)
+    return missing
 
 
 def _blocks_after(chain: Blockchain, last: Block) -> Iterator[Block]:

@@ -71,3 +71,7 @@ class StorageError(BlockchainError):
 
 class NetworkError(BlockchainError):
     """A peer could not be reached or answered with something unusable."""
+
+
+class UnreachableError(NetworkError):
+    """A peer did not answer. It may do so later."""

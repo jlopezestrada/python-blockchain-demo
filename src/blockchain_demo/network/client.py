@@ -25,7 +25,7 @@ from urllib.parse import quote, urlsplit
 from blockchain_demo.block import Block
 from blockchain_demo.blockchain import AddBlockResult
 from blockchain_demo.config import ChainConfig
-from blockchain_demo.errors import BlockchainError, NetworkError
+from blockchain_demo.errors import BlockchainError, NetworkError, UnreachableError
 from blockchain_demo.transaction import Transaction
 from blockchain_demo.utils import parse_json, require_int, require_str
 
@@ -169,7 +169,9 @@ class NodeClient:
     def _request(self, method: str, path: str, body: bytes | None) -> dict[str, Any]:
         try:
             status, content = self._exchange(method, path, body)
-        except (OSError, http.client.HTTPException, ValueError) as error:
+        except OSError as error:
+            raise UnreachableError(self._explain(error)) from error
+        except (http.client.HTTPException, ValueError) as error:
             raise NetworkError(self._explain(error)) from error
         if len(content) > MAX_RESPONSE_SIZE:
             raise NetworkError(f"{self.url} sent more than {MAX_RESPONSE_SIZE // 10**6} MB")

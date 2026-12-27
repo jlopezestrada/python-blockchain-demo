@@ -5,7 +5,7 @@ import pytest
 
 from blockchain_demo.block import Block
 from blockchain_demo.blockchain import AddBlockResult, Blockchain
-from blockchain_demo.errors import NetworkError
+from blockchain_demo.errors import NetworkError, UnreachableError
 from blockchain_demo.network import client as client_module
 from blockchain_demo.network.client import NodeClient, RemoteError, normalise_url
 from test.test_network_support import (
@@ -140,7 +140,7 @@ def test_a_refusal_keeps_the_words_of_the_node(network, alice, bob):
 def test_nobody_at_home():
     with fake_peer(hang) as url:
         pass
-    with pytest.raises(NetworkError, match=f"there is no node at {url}; is it running"):
+    with pytest.raises(UnreachableError, match=f"there is no node at {url}; is it running"):
         NodeClient(url).status()
 
 
@@ -156,7 +156,7 @@ def test_the_proxy_of_the_environment_is_not_used(network, monkeypatch):
 def test_a_peer_that_never_answers():
     with fake_peer(hang) as url:
         started = time.monotonic()
-        with pytest.raises(NetworkError, match=r"did not answer within 0\.2 seconds"):
+        with pytest.raises(UnreachableError, match=r"did not answer within 0\.2 seconds"):
             NodeClient(url, timeout=0.2).status()
         assert time.monotonic() - started < 2
 
@@ -218,7 +218,8 @@ def test_garbage_is_not_an_answer(answer):
 
     with fake_peer(reply) as url, pytest.raises(NetworkError) as caught:
         NodeClient(url, timeout=2).status()
-    assert type(caught.value) is NetworkError
+    # Hanging up without a word is what a node does while it restarts.
+    assert type(caught.value) is (NetworkError if answer else UnreachableError)
     assert str(caught.value).startswith((f"{url} does not answer like", "the connection with"))
 
 

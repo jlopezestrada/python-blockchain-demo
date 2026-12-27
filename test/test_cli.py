@@ -2,9 +2,12 @@ import json
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
+from contextlib import closing
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -605,6 +608,13 @@ def watch(monkeypatch, call):
     return run
 
 
+def two_free_ports():
+    with closing(socket.socket()) as first, closing(socket.socket()) as second:
+        for sock in (first, second):
+            sock.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in (first, second)]
+
+
 def details(lines):
     """Return the table at the start of the output of a node."""
     return dict(line.split(maxsplit=1) for line in lines[2:6])
@@ -660,6 +670,41 @@ def test_a_second_node_copies_the_rules_and_the_blocks(watch, node):
     assert details(lines)["rules"] == "Proof of Work, 1 leading zero = 16 expected hashes"
     assert details(lines)["peers"] == node.url
     assert lines[6].split(maxsplit=2) == ["blocks", "by", "the other nodes"]
+
+
+def test_a_node_that_knows_the_rules_does_not_need_its_peers_to_start(
+    call, watch, config, tmp_path, monkeypatch
+):
+    """The network may start in any order, for instance after a power cut."""
+    with BlockStore(tmp_path / "chain.jsonl") as store:
+        Blockchain(config, store=store)
+    monkeypatch.setattr(programs, "RETRY_LOOKS", 1)
+    friend, stranger = (Node(Blockchain(rules)) for rules in (config, ChainConfig(leading_zeros=2)))
+    ports, servers = two_free_ports(), []
+    urls = [f"http://127.0.0.1:{port}" for port in ports]
+    looks = count()
+
+    def met(node):
+        if next(looks) == 2:
+            for neighbour, port in zip((stranger, friend), reversed(ports), strict=True):
+                servers.append(NodeServer(neighbour, port=port))
+                servers[-1].start()
+        return bool(node.peers()) and next(looks) > 10
+
+    try:
+        lines = watch("--data-dir", tmp_path, "--peer", urls[0], "--peer", urls[1], until=met)
+    finally:
+        for server in servers:
+            server.stop()
+    assert details(lines)["peers"] == "none yet"
+    waiting = [line for line in lines if "does not answer" in line]
+    assert waiting == [f"{url} does not answer. The node will keep trying." for url in urls]
+    assert f"  {urls[0]} answers now" in lines
+    assert any(f"  {urls[1]} is left out: " in line and "another network" in line for line in lines)
+
+    # Without the rules, there is nothing to start with.
+    code, _, errors = call("node", "--port", 0, "--peer", urls[0])
+    assert (code, errors.startswith(f"Error: there is no node at {urls[0]}")) == (1, True)
 
 
 def test_rules_that_differ_from_those_of_the_peer(call, node):
@@ -747,7 +792,7 @@ def test_the_blocks_of_a_reorganisation_are_printed_again(monkeypatch, capsys):
 
     monkeypatch.setattr(programs, "time", SimpleNamespace(sleep=look))
     with pytest.raises(KeyboardInterrupt):
-        programs._follow(ours, genesis)
+        programs._follow(Node(ours), genesis, [])
     lines = capsys.readouterr().out.splitlines()
     assert [line.split("  by ")[-1] for line in lines] == [
         "BJr8Cd…WshwD  0 transactions",
