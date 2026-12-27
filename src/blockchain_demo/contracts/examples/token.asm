@@ -5,26 +5,22 @@
 ; "coins" one hears about work like this contract.
 ;
 ; Methods
-;   mint(to, amount)       create tokens; the first caller becomes the owner of the
-;                          contract, and from then on only the owner can mint
+;   mint(to, amount)       create tokens; only the owner can do it
 ;   transfer(to, amount)   give away some of the caller's own tokens
 ;   balance_of(address)    tokens of an address
 ;   total_supply()         tokens in existence
-;   owner()                who can mint, or 0 when nobody has minted yet
+;   owner()                who can mint: whoever deployed the contract
 ;
 ; Storage
-;   "owner"                address of the owner
 ;   "total_supply"         always the sum of all the balances
 ;   "balance:<address>"    tokens of that address (missing means 0)
 ;
 ; Things to know
 ;   * The owner can mint without limit, which makes everybody else's tokens worth
 ;     less. Holders have to trust the owner; `total_supply` shows what happened.
-;   * Deploying runs no code, so the contract cannot know who deployed it. Somebody
-;     else could call `mint` first and become the owner. Nothing is lost then,
-;     because the tokens are still worthless: check `owner` after your first mint,
-;     and if it is not you, deploy again.
-;   * A contract can store 1024 keys, hence about 1020 holders. When it is full,
+;   * The chain remembers who deployed a contract, and CREATOR reads it. That is
+;     why the owner is not in the storage: nobody can take the role or change it.
+;   * A contract can store 1024 keys, hence 1023 holders. When it is full,
 ;     tokens can only be sent to addresses that already hold some. Anybody with
 ;     tokens can fill it up by sending one token to many addresses.
 ;   * The contract refuses coins sent with a call. Deploy it with amount 0: coins
@@ -51,28 +47,18 @@
     ARG 0
     PUSH "total_supply"
     EQ
-    JUMPI read_field
+    JUMPI total_supply
     ARG 0
     PUSH "owner"
     EQ
-    JUMPI read_field
+    JUMPI owner
     REVERT "unknown method"
 
 ; --- mint(to, amount) --------------------------------------------------------------
 
 mint:
-    PUSH "owner"
-    SLOAD
-    PUSH 0
-    NE
-    JUMPI check_owner       ; there is an owner already
-    CALLER                  ; there is none: the caller takes the role
-    PUSH "owner"
-    SSTORE
-check_owner:
-    PUSH "owner"
-    SLOAD
     CALLER
+    CREATOR
     EQ
     ASSERT "only the owner can mint"
 
@@ -160,8 +146,11 @@ balance_of:
     SLOAD
     RETURN
 
-; `total_supply` and `owner` have the same name as the key they are stored under.
-read_field:
-    ARG 0
+total_supply:
+    PUSH "total_supply"
     SLOAD
+    RETURN
+
+owner:
+    CREATOR
     RETURN

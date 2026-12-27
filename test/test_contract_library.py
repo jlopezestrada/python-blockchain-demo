@@ -1,23 +1,37 @@
 """The example contracts, used from beginning to end the way people would use them."""
 
 import random
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from blockchain_demo.contracts.assembler import assemble, disassemble, parse
+from blockchain_demo.block import MAX_BLOCK_GAS
+from blockchain_demo.blockchain import Blockchain
+from blockchain_demo.config import ChainConfig
+from blockchain_demo.contracts.assembler import MAX_NAME, assemble, disassemble, parse
 from blockchain_demo.contracts.library import EXAMPLES, ContractExample, ParameterType
 from blockchain_demo.contracts.vm import (
+    GAS_PER_FEE,
+    MAX_ARGS,
     MAX_CODE_LENGTH,
+    MAX_EVENTS,
     MAX_GAS,
+    MAX_STACK,
     MAX_STORAGE_KEYS,
+    MAX_STRING,
+    OPCODES,
     ExecutionContext,
     ExecutionResult,
     Value,
     execute,
 )
 from blockchain_demo.crypto import base58check_encode, contract_address
+from blockchain_demo.errors import InvalidTransactionError
+from blockchain_demo.transaction import GAS_PER_BYTE, MAX_TRANSACTION_SIZE, Transaction
 from blockchain_demo.utils import MAX_INT
+from blockchain_demo.wallet import DEFAULT_CALL_FEE, Wallet
 
 
 def person(number: int) -> str:
@@ -33,7 +47,10 @@ class RevertedError(Exception):
 
 
 class Host:
-    """Plays the part of the ledger: keeps balances and storage from call to call."""
+    """Plays the part of the ledger: keeps balances and storage from call to call.
+
+    Alice has deployed the contract.
+    """
 
     def __init__(self, name: str) -> None:
         self.example: ContractExample = EXAMPLES[name]
@@ -60,6 +77,7 @@ class Host:
             self.storage,
             ExecutionContext(
                 contract=self.address,
+                creator=ALICE,
                 caller=caller,
                 value=value,
                 args=args,
@@ -178,7 +196,27 @@ def test_views_work_before_anything_has_happened(example: ContractExample) -> No
     host = Host(example.name)
     for method in example.methods:
         if method.view:
-            assert host.view(method.name, *["x"] * len(method.params)) == 0
+            known = ALICE if method.name in ("owner", "operator") else 0
+            assert host.view(method.name, *["x"] * len(method.params)) == known
+
+
+@pytest.mark.parametrize(
+    ("name", "terms"),
+    [("crowdfund", (100, 10)), ("name_registry", (25,)), ("voting", ("Lunch?", 2, 10))],
+)
+def test_only_the_creator_decides_the_terms_and_only_once(
+    name: str, terms: tuple[Value, ...]
+) -> None:
+    """Being faster than the author, or calling again, must not change anything."""
+    host = Host(name)
+    refuses(host, "^only the .* can (start|open) the ", MALLORY, "init", *terms)
+    assert host.storage == {}
+    host.call(ALICE, "init", *terms)
+    settings = dict(host.storage)
+    assert ALICE not in settings.values()  # the chain knows it already
+    refuses(host, "^only the .* can (start|open) the ", MALLORY, "init", *terms)
+    refuses(host, "already", ALICE, "init", *terms)
+    assert host.storage == settings
 
 
 # --- counter -------------------------------------------------------------------------------
@@ -221,14 +259,14 @@ def test_token() -> None:
     ]
 
 
-def test_token_only_the_first_minter_can_mint() -> None:
+def test_token_only_the_creator_can_mint() -> None:
     host = Host("token")
-    refuses(host, "the amount must be positive", MALLORY, "mint", MALLORY, 0)
-    refuses(host, "not a valid address", MALLORY, "mint", "mallory", 1)
-    assert host.view("owner") == 0  # an attempt that fails does not make an owner
-    host.call(ALICE, "mint", ALICE, 100)
     refuses(host, "only the owner can mint", MALLORY, "mint", MALLORY, 1)
-    refuses(host, "only the owner can mint", ALICE[:-1], "mint", ALICE, 1)
+    refuses(host, "the amount must be positive", ALICE, "mint", ALICE, 0)
+    host.call(ALICE, "mint", ALICE, 100)
+    host.call(ALICE, "transfer", BOB, 100)  # tokens do not make an owner
+    refuses(host, "only the owner can mint", BOB, "mint", BOB, 1)
+    assert host.view("owner") == ALICE
     assert host.view("total_supply") == 100
 
 
@@ -302,7 +340,10 @@ def test_crowdfund_that_succeeds() -> None:
     assert host.held == 0
     assert host.balances[ALICE] == 1110
     assert host.view("status") == "claimed"
-    assert host.events[-1] == ("claimed", 110)
+    assert host.events == [
+        *[("contributed", amount) for amount in (60, 30, 20)],
+        ("claimed", 110),
+    ]
 
     refuses(host, "already been claimed", ALICE, "claim")
     refuses(host, "the campaign is not open", CAROL, "contribute", value=5)
@@ -351,14 +392,14 @@ def test_crowdfund_terms_are_set_once() -> None:
     refuses(host, "the deadline must be a later block", ALICE, "init", 100, 5)
     refuses(host, "the campaign is not open", BOB, "contribute", value=5)
     refuses(host, "has not started", BOB, "refund")
-    refuses(host, "only the owner", ALICE, "claim")
+    refuses(host, "has not started", ALICE, "claim")
+    refuses(host, "only the owner can claim", MALLORY, "claim")
     host.call(ALICE, "init", 100, 6)
     refuses(host, "already started", ALICE, "init", 1, 100)
-    refuses(host, "already started", MALLORY, "init", 1, 100)
     refuses(host, "send some coins", BOB, "contribute")
     host.call(ALICE, "contribute", value=100)
     host.call(ALICE, "claim")
-    refuses(host, "already started", MALLORY, "init", 1, 100)
+    refuses(host, "already started", ALICE, "init", 1, 100)
 
 
 @pytest.mark.parametrize("goal", [50, 51])
@@ -468,6 +509,9 @@ def test_escrow_checks_the_deal() -> None:
     refuses(host, "not a valid address", ALICE, "deposit", BOB, "carol", 10, value=1)
     refuses(host, "cannot be paid", ALICE, "deposit", SOME_CONTRACT, CAROL, 10, value=1)
     refuses(host, "cannot be paid", ALICE, "deposit", BOB, host.address, 10, value=1)
+    # As an arbiter, Bob could release the coins to himself, and Alice could refund them.
+    refuses(host, "neither the buyer nor the seller", ALICE, "deposit", BOB, BOB, 10, value=1)
+    refuses(host, "neither the buyer nor the seller", ALICE, "deposit", BOB, ALICE, 10, value=1)
     assert host.storage == {}
     host.call(ALICE, "deposit", BOB, CAROL, 6, value=1)
     refuses(host, "a deal already", MALLORY, "deposit", MALLORY, MALLORY, 10, value=1)
@@ -513,9 +557,9 @@ def test_registry_refusals() -> None:
     refuses(host, "the registry is not open yet", BOB, "register", "bob", value=25)
     refuses(host, "the price must be positive", ALICE, "init", 0)
     refuses(host, "expected an integer", ALICE, "init", "25")
-    host.call(ALICE, "init", 25)
-    refuses(host, "already open", ALICE, "init", 1)
-    refuses(host, "already open", MALLORY, "init", 1)
+    host.call(ALICE, "init", 1)
+    refuses(host, "already open", ALICE, "init", 25)
+    host = registry()
     refuses(host, "send at least the price", BOB, "register", "bob", value=24)
     refuses(host, "send at least the price", BOB, "register", "bob")
     refuses(host, "the name is empty", BOB, "register", "", value=25)
@@ -593,7 +637,7 @@ def test_voting_refusals() -> None:
     refuses(host, "expected an integer", ALICE, "init", "?", "2", 10)
     refuses(host, "a later block", ALICE, "init", "?", 2, 5)
     host.call(ALICE, "init", "?", 2, 6)
-    refuses(host, "already open", MALLORY, "init", "!", 3, 100)
+    refuses(host, "already open", ALICE, "init", "!", 3, 100)
     refuses(host, "no such option", ALICE, "vote", 0)
     refuses(host, "no such option", ALICE, "vote", 3)
     refuses(host, "expected an integer", ALICE, "vote", "1")
@@ -689,6 +733,25 @@ def test_registry_never_keeps_coins() -> None:
         assert all(host.balances[who] <= 1000 for who in (BOB, CAROL, MALLORY))
 
 
+def test_the_comments_say_how_many_people_fit() -> None:
+    token, fund, names, votes = Host("token"), campaign(), registry(), ballot(options=10)
+    people = [person(number) for number in range(100, 110)]
+    for option, who in enumerate(people, start=1):
+        fund.balances[who] = names.balances[who] = 25
+        token.call(ALICE, "mint", who, 1)
+        fund.call(who, "contribute", value=25)
+        names.call(who, "register", who, value=25)
+        votes.call(who, "vote", option)
+    for host, comment in (
+        (token, "hence {} holders"),
+        (fund, "hence {} contributors"),
+        (names, "hence {} names"),
+        (votes, "hence at least {} voters"),
+    ):
+        room = MAX_STORAGE_KEYS - (len(host.storage) - len(people))
+        assert comment.format(room) in host.example.source
+
+
 def test_a_small_fee_pays_for_any_call() -> None:
     """A fee of 5 buys 500 gas. This keeps the examples affordable in the demo."""
     hosts = [campaign(goal=1), deal(), registry(), ballot(options=10), Host("token")]
@@ -701,3 +764,125 @@ def test_a_small_fee_pays_for_any_call() -> None:
     hosts[4].call(ALICE, "mint", BOB, 5)
     hosts[4].call(BOB, "transfer", CAROL, 5)
     assert max(host.most_gas for host in hosts) <= 500
+    # The most expensive method only reads. The default fee would pay for it as well.
+    for option in range(1, 11):
+        for number in range(option):
+            hosts[3].call(person(100 * option + number), "vote", option)
+    assert hosts[3].view("leader") == 10
+    assert 500 < hosts[3].most_gas <= DEFAULT_CALL_FEE * GAS_PER_FEE
+
+
+# --- On a real chain ---------------------------------------------------------------------------
+
+
+def test_crowdfund_attacked_with_signed_transactions() -> None:
+    alice, bob, mallory, miner = (
+        Wallet.from_demo_name(name) for name in ("alice", "bob", "mallory", "miner")
+    )
+    chain = Blockchain(
+        ChainConfig(
+            leading_zeros=0,
+            allocations={wallet.address: 1000 for wallet in (alice, bob, mallory)},
+        )
+    )
+
+    def mine(*transactions: Transaction) -> list[str | None]:
+        """Mine a block with the transactions, by fee, and tell why each one failed."""
+        for transaction in transactions:
+            assert chain.add_transaction(transaction)
+        block = chain.mine_block(miner.address)
+        assert block is not None
+        assert len(block.transactions) == len(transactions) + 1
+        return [receipt.error for receipt in chain.receipts(block.hash)[1:]]
+
+    mine(alice.deploy(chain, "crowdfund", EXAMPLES["crowdfund"].code, fee=32))
+    (contract,) = chain.contracts()
+    fund = contract.address
+
+    # Mallory sees Alice's `init` and offers a higher fee to be the first.
+    assert mine(
+        mallory.call(chain, fund, "init", 1, MAX_INT, fee=20),
+        alice.call(chain, fund, "init", 100, 50),
+    ) == ["only the owner can start the campaign", None]
+    assert chain.dry_run(fund, "goal").return_value == 100
+
+    # A fee that is too low loses the fee and not the contribution.
+    payment = bob.call(chain, fund, "contribute", amount=100)
+    assert mine(payment) == [None]
+    assert mine(mallory.call(chain, fund, "contribute", amount=100, fee=1)) == ["out of gas"]
+    assert chain.balance_of(mallory.address) == 1000 - 20 - 1
+    with pytest.raises(InvalidTransactionError, match="already used"):
+        chain.add_transaction(payment)
+
+    # Alice tries to claim twice in the same block.
+    sequence = chain.next_sequence(alice.address)
+    assert mine(
+        alice.call(chain, fund, "claim", sequence=sequence),
+        alice.call(chain, fund, "claim", sequence=sequence + 1),
+    ) == [None, "the coins have already been claimed"]
+    assert chain.balance_of(alice.address) == 1000 - 32 - 3 * 10 + 100
+    assert chain.balance_of(bob.address) == 1000 - 10 - 100
+    assert chain.balance_of(fund) == 0
+    assert chain.is_chain_valid()
+
+
+# --- docs/contracts.md -------------------------------------------------------------------------
+
+GUIDE = (Path(__file__).parent.parent / "docs" / "contracts.md").read_text(encoding="utf-8")
+
+
+def test_the_table_of_instructions_is_up_to_date() -> None:
+    lines = ["| Instruction | Gas | Stack | What it does |", "| --- | ---: | --- | --- |"]
+    for name, opcode in OPCODES.items():
+        written = f"{name} {opcode.operand}" if opcode.operand else name
+        lines.append(f"| `{written}` | {opcode.gas} | `{opcode.effect}` | {opcode.summary} |")
+    table = "\n".join(lines)
+    assert f"\n\n{table}\n\n" in GUIDE, f"the table in docs/contracts.md must be\n{table}"
+
+
+def test_the_numbers_of_the_guide_are_those_of_the_code() -> None:
+    for name, number in {
+        "A fee of 1 coin buys": f"{GAS_PER_FEE} gas",
+        "Fee of `wallet.call` unless you choose another": f"{DEFAULT_CALL_FEE} coins,",
+        "Most gas for one call, whatever the fee": f"{MAX_GAS:,}",
+        "Most gas for all the calls of a block": f"{MAX_BLOCK_GAS:,}",
+        "Fee of a deployment": f"1 coin per {GAS_PER_FEE // GAS_PER_BYTE} bytes",
+        "Instructions in a contract": f"{MAX_CODE_LENGTH:,}",
+        "Bytes in the deployment transaction": f"{MAX_TRANSACTION_SIZE:,}",
+        "Values on the stack": f"{MAX_STACK}",
+        "Characters in a text": f"{MAX_STRING}",
+        "Keys in the storage": f"{MAX_STORAGE_KEYS:,}",
+        "Events in a call": f"{MAX_EVENTS}",
+        "Arguments of a call": f"{MAX_ARGS}",
+        "Characters in the name of a contract": f"{MAX_NAME}",
+    }.items():
+        assert f"\n| {name} | {number} " in GUIDE
+    assert f"from 0 to {MAX_INT:,} " in GUIDE
+    assert re.findall(r"^\| `(\w+)` \|.*\|$", GUIDE.split("## The examples")[1], re.M) == list(
+        EXAMPLES
+    )
+
+
+def test_the_programs_of_the_guide_do_what_it_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    blocks = re.findall(r"^```(\w+)\n(.*?)^```$", GUIDE, re.M | re.S)
+    names: dict[str, Any] = {}
+    for language, text in blocks:
+        if language == "asm":
+            program = parse(text)
+            Path(f"{program.name or 'fragment'}.asm").write_text(text, encoding="utf-8")
+        elif language == "python":
+            exec(compile(text, "docs/contracts.md", "exec"), names)
+        else:
+            assert capsys.readouterr().out == text
+    assert [language for language, _ in blocks] == [
+        "asm",
+        "python",
+        "text",
+        "python",
+        "text",
+        "asm",
+    ]
+    assert capsys.readouterr().out == ""

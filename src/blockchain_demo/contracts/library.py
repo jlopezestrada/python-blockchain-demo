@@ -10,8 +10,7 @@ The machine itself knows nothing about methods. Two conventions are used here:
 * The first argument of a call is the name of the method and the parameters
   follow, for example ``("transfer", "B...", 5)``.
 * A deployment runs no code. A contract that has to be set up has a method
-  ``init``, which works only once. Whoever calls it first decides, and that may
-  not be the author, so check the result before the contract is used.
+  ``init``, which works only once and only for whoever deployed the contract.
 """
 
 from dataclasses import dataclass
@@ -110,13 +109,13 @@ _ALL = (
     _load(
         "token",
         "Token",
-        "A currency of its own. Whoever mints first becomes the owner, the only one who "
-        "can create more of it.",
+        "A currency of its own. Whoever deploys it is the owner, the only one who can "
+        "create more of it.",
         _action(
             "mint",
             _address("to"),
             _integer("amount"),
-            description="Create tokens. Only for the owner, which the first caller becomes.",
+            description="Create tokens (owner only).",
         ),
         _action(
             "transfer",
@@ -126,18 +125,18 @@ _ALL = (
         ),
         _view("balance_of", _address("address"), description="Tokens of an address."),
         _view("total_supply", description="Tokens in existence."),
-        _view("owner", description="Who can mint, or 0 before the first mint."),
+        _view("owner", description="Who can mint: whoever deployed the contract."),
     ),
     _load(
         "crowdfund",
         "Crowdfunding",
-        "Collects coins for a project. The owner gets them only if the goal is reached; "
-        "otherwise everybody can take theirs back after the deadline.",
+        "Collects coins for a project. The owner, who deploys it, gets them only if the goal "
+        "is reached; otherwise everybody can take theirs back after the deadline.",
         _action(
             "init",
             _integer("goal"),
             _integer("deadline"),
-            description="Start the campaign as its owner. The deadline is a block height.",
+            description="Start the campaign (owner only). The deadline is a block height.",
         ),
         _action("contribute", payable=True, description="Contribute the coins you send along."),
         _action("claim", description="Take the coins once the goal is reached (owner only)."),
@@ -146,7 +145,7 @@ _ALL = (
             description="Take your coins back, once the deadline has passed without success.",
         ),
         _view("status", description="open or claimed, or 0 before init."),
-        _view("owner", description="Who will receive the coins."),
+        _view("owner", description="Who will receive the coins: whoever deployed the contract."),
         _view("goal", description="Coins needed."),
         _view("deadline", description="Height of the first block that is too late."),
         _view("raised", description="Coins contributed so far."),
@@ -186,11 +185,11 @@ _ALL = (
         "name_registry",
         "Name registry",
         "Sells names that point to an address, first come first served. The price goes to "
-        "the operator.",
+        "the operator, who deploys it.",
         _action(
             "init",
             _integer("price"),
-            description="Open the registry as its operator, who receives the price of each name.",
+            description="Open the registry and set the price of a name (operator only).",
         ),
         _action(
             "register",
@@ -205,8 +204,8 @@ _ALL = (
             description="Give one of your names to somebody else.",
         ),
         _view("lookup", _text("name"), description="Owner of a name, or 0 when it is free."),
-        _view("price", description="Price of a name."),
-        _view("operator", description="Who receives the price."),
+        _view("price", description="Price of a name, or 0 before init."),
+        _view("operator", description="Who receives the price: whoever deployed the contract."),
     ),
     _load(
         "voting",
@@ -217,7 +216,8 @@ _ALL = (
             _text("question"),
             _integer("options"),
             _integer("deadline"),
-            description="Open the ballot with 2 to 10 options. The deadline is a block height.",
+            description="Open the ballot with 2 to 10 options (only whoever deployed the "
+            "contract). The deadline is a block height.",
         ),
         _action("vote", _integer("option"), description="Vote for an option, counted from 1."),
         _view("tally", _integer("option"), description="Votes for an option."),

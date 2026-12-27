@@ -114,8 +114,10 @@ class ExecutionResult:
 class TraceStep:
     """What the machine looks like just before an instruction is carried out.
 
-    The effect of an instruction shows in the next step, and the last step is the
-    one that ended the call, with the values that it found on the stack.
+    The effect of an instruction shows in the next step. The last step is the
+    instruction that ended the call, with the values that it found on the stack. Only
+    when the gas runs out there is no such step, because an instruction that cannot
+    be paid for never starts: the last step is then the one before it.
 
     Attributes:
         position: Position of the instruction in the program.
@@ -578,8 +580,8 @@ def execute(
             code that skipped :func:`validate_code` can upset the machine.
         storage: What the contract stored in earlier calls.
         context: The call and the block it belongs to.
-        trace: Called before every instruction, for programs that show how a
-            contract works. It cannot influence the result.
+        trace: Called before every instruction that has been paid for, for programs
+            that show how a contract works. It cannot influence the result.
     """
     machine = _Machine(code, storage, context, trace)
     error: str
@@ -596,7 +598,7 @@ def execute(
             error=None,
         )
     except (_RevertError, ContractError) as reason:
-        error = str(reason)
+        error = str(reason) or "the contract gave no reason"
     except _FaultError as fault:
         name = machine.code[machine.position][0]
         error = f"{name} at instruction {machine.position}: {fault}"

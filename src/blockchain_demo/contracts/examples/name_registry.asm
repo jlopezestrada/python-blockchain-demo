@@ -5,30 +5,28 @@
 ; that here no company can take a name away again.
 ;
 ; Methods
-;   init(price)                     open the registry; the caller becomes the operator
+;   init(price)                     the operator, who deployed the contract, opens the
+;                                   registry
 ;   register(name)  + coins         buy a free name; what exceeds the price is returned
 ;   lookup(name)                    address that owns the name, or 0 when it is free
 ;   transfer_name(name, new_owner)  give away a name of the caller
 ;   price() operator()              read the terms
 ;
 ; Storage
-;   "operator"      who receives the price of every name
-;   "price"         price of a name, which never changes
+;   "price"         price of a name, which never changes (missing before `init`)
 ;   "name:<name>"   address of the owner of that name
 ;
 ; Things to know
 ;   * The price makes it expensive to grab thousands of names in order to resell
 ;     them. It goes straight to the operator, so the contract never keeps coins.
-;   * Deploying runs no code, so the contract cannot know who deployed it. Somebody
-;     else could call `init` first and collect the money. Nothing has been sold by
-;     then: check `operator` after `init`, and if it is not you, deploy again.
 ;   * Transactions are public before they are in a block. Somebody who sees your
 ;     `register` can try to be faster by paying a higher fee. You then get your coins
 ;     back, but not the name. (The usual cure is to publish a hash of the name first
 ;     and the name itself later.)
-;   * "Alice", "alice" and "alice " are three different names. The number 7 and the
-;     text "7" are the same name.
-;   * A contract can store 1024 keys, hence 1022 names, of up to 251 characters.
+;   * "Alice", "alice" and "alice " are three different names, and some letters of
+;     other alphabets look exactly like ours. Compare the address before you pay
+;     somebody by name. The number 7 and the text "7" are the same name.
+;   * A contract can store 1024 keys, hence 1023 names, of up to 251 characters.
 ;   * Deploy it with amount 0: coins attached to the deployment are locked for ever.
 
 .name "name_registry"
@@ -58,28 +56,28 @@
     ARG 0
     PUSH "price"
     EQ
-    JUMPI read_field
+    JUMPI price
     ARG 0
     PUSH "operator"
     EQ
-    JUMPI read_field
+    JUMPI operator
     REVERT "unknown method"
 
 ; --- init(price) -------------------------------------------------------------------
 
 init:
-    PUSH "operator"
+    CALLER                  ; Deploying runs no code, so the price is set by a call
+    CREATOR                 ; that comes later. Without this check, anybody could be
+    EQ                      ; faster than the operator and choose another price.
+    ASSERT "only the operator can open the registry"
+    PUSH "price"
     SLOAD
-    PUSH 0
-    EQ
+    NOT
     ASSERT "the registry is already open"
     ARG 1
     PUSH 0
     GT
     ASSERT "the price must be positive"
-    CALLER
-    PUSH "operator"
-    SSTORE
     ARG 1
     PUSH "price"
     SSTORE
@@ -88,10 +86,8 @@ init:
 ; --- register(name) + coins --------------------------------------------------------
 
 register:
-    PUSH "operator"
+    PUSH "price"
     SLOAD
-    PUSH 0
-    NE
     ASSERT "the registry is not open yet"
     VALUE
     PUSH "price"
@@ -119,8 +115,7 @@ register:
     ARG 1
     LOG "registered"
 
-    PUSH "operator"
-    SLOAD
+    CREATOR                 ; the operator gets the price
     PUSH "price"
     SLOAD
     TRANSFER
@@ -167,8 +162,11 @@ lookup:
     SLOAD
     RETURN
 
-; These methods have the same name as the key they are stored under.
-read_field:
-    ARG 0
+price:
+    PUSH "price"
     SLOAD
+    RETURN
+
+operator:
+    CREATOR
     RETURN

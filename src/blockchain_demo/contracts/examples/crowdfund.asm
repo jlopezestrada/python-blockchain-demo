@@ -6,7 +6,7 @@
 ; be trusted, because the coins belong to the contract and these are its only exits.
 ;
 ; Methods
-;   init(goal, deadline)       start the campaign; the caller becomes the owner
+;   init(goal, deadline)       the owner, who deployed the contract, starts the campaign
 ;   contribute()  + coins      add coins, before the block at height `deadline`
 ;   claim()                    the owner takes the coins once the goal is reached
 ;   refund()                   contributors take their coins back, from the block at
@@ -16,7 +16,7 @@
 ;
 ; Storage
 ;   "status"                   "open", then "claimed" (missing before `init`)
-;   "owner" "goal" "deadline"  the terms, which never change
+;   "goal" "deadline"          the terms, which never change
 ;   "raised"                   sum of all the contributions, refunded ones included
 ;   "contribution:<address>"   coins that address can get back
 ;
@@ -27,16 +27,14 @@
 ;   once per contributor, because it deletes the contribution.
 ;
 ; Things to know
-;   * Deploying runs no code, so the contract cannot know who deployed it. Somebody
-;     else could call `init` first and become the owner. No coins are at stake yet:
-;     the author has to deploy again. CONTRIBUTORS MUST READ `owner`, `goal` AND
-;     `deadline` BEFORE PAYING, since the owner is who will get the coins.
-;   * Coins cannot be taken back before the deadline, however far away it is.
+;   * CONTRIBUTORS MUST READ `owner`, `goal` AND `deadline` BEFORE PAYING: the owner
+;     is who will get the coins, and coins cannot be taken back before the deadline,
+;     however far away it is.
 ;   * Once the goal is reached, the coins wait for the owner, for as long as it
 ;     takes. If the owner has lost their key, they stay here for ever.
 ;   * The owner can contribute the missing part to reach the goal and claim it all.
 ;     "The goal was reached" does not prove that many people liked the project.
-;   * A contract can store 1024 keys, hence 1019 contributors. Later ones are refused,
+;   * A contract can store 1024 keys, hence 1020 contributors. Later ones are refused,
 ;     and somebody could take all the places with tiny contributions to make the
 ;     campaign fail. `claim` and `refund` need no new key, so they always work.
 ;   * Deploy it with amount 0: coins attached to the deployment do not count as a
@@ -73,7 +71,7 @@
     ARG 0
     PUSH "owner"
     EQ
-    JUMPI read_field
+    JUMPI owner
     ARG 0
     PUSH "goal"
     EQ
@@ -95,6 +93,10 @@
 ; --- init(goal, deadline) ----------------------------------------------------------
 
 init:
+    CALLER                  ; Deploying runs no code, so the terms are set by a call
+    CREATOR                 ; that comes later. Without this check, anybody could be
+    EQ                      ; faster than the owner and choose other terms.
+    ASSERT "only the owner can start the campaign"
     PUSH "status"
     SLOAD
     PUSH 0
@@ -109,9 +111,6 @@ init:
     GT
     ASSERT "the deadline must be a later block"
 
-    CALLER
-    PUSH "owner"
-    SSTORE
     ARG 1
     PUSH "goal"
     SSTORE
@@ -167,10 +166,14 @@ contribute:
 
 claim:
     CALLER
-    PUSH "owner"
-    SLOAD
+    CREATOR
     EQ
     ASSERT "only the owner can claim"
+    PUSH "status"
+    SLOAD
+    PUSH 0
+    NE
+    ASSERT "the campaign has not started"
     PUSH "status"
     SLOAD
     PUSH "open"
@@ -192,8 +195,7 @@ claim:
     PUSH "raised"
     SLOAD
     LOG "claimed"
-    PUSH "owner"
-    SLOAD
+    CREATOR
     PUSH "raised"
     SLOAD
     TRANSFER
@@ -244,6 +246,10 @@ contribution_of:
     ARG 1
     CONCAT
     SLOAD
+    RETURN
+
+owner:
+    CREATOR
     RETURN
 
 ; These methods have the same name as the key they are stored under.

@@ -23,8 +23,9 @@
 ;
 ; Things to know
 ;   * SELLERS MUST READ THE TERMS BEFORE SHIPPING: the buyer picked the arbiter and
-;     the deadline. An arbiter who is a friend of the buyer, or the buyer under
-;     another address, would always refund. The contract cannot detect that.
+;     the deadline. The contract only makes sure that the arbiter has an address of
+;     their own. It cannot know that they are a friend of the buyer, or the buyer
+;     under another address, who would always refund.
 ;   * After the deadline the buyer can take the coins back alone, so that they are
 ;     not lost when the seller and the arbiter disappear. A seller who has shipped
 ;     and does not get paid has to turn to the arbiter before the deadline.
@@ -96,6 +97,16 @@ deposit:
     HEIGHT
     GT
     ASSERT "the deadline must be a later block"
+
+    ; An arbiter who is also a party would decide in their own favour.
+    ARG 2
+    CALLER
+    NE
+    ARG 2
+    ARG 1
+    NE
+    AND
+    ASSERT "the arbiter must be neither the buyer nor the seller"
 
     ; With a mistyped address nobody could play that part. TRANSFER refuses invalid
     ; addresses and contracts; paying 0 coins checks the address and does no more.

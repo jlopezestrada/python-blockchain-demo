@@ -103,7 +103,7 @@ def parse(source: str) -> AssembledContract:
             continue
         word, operands = tokens[0], tokens[1:]
         if len(operands) > (0 if word.endswith(":") else 1):
-            raise AssemblerError(f"unexpected {operands[-1][:20]} at the end of the line", line)
+            raise AssemblerError(f"unexpected {operands[-1][:20]!r} at the end of the line", line)
         operand = operands[0] if operands else None
 
         if word.endswith(":"):
@@ -118,7 +118,9 @@ def parse(source: str) -> AssembledContract:
                 raise AssemblerError("the contract already has a name", line)
             name = _parse_name(operand, line)
         else:
-            statements.append(_Statement(line, word.upper(), operand))
+            # Python also turns a few exotic letters into A to Z. Those stay unknown.
+            mnemonic = word.upper() if word.isascii() else word
+            statements.append(_Statement(line, mnemonic, operand))
             if len(statements) > MAX_CODE_LENGTH:
                 raise AssemblerError(f"more than {MAX_CODE_LENGTH} instructions", line)
     if not statements:
@@ -162,7 +164,7 @@ def _build(statement: _Statement, labels: dict[str, int], code_length: int) -> I
 
 def _resolve(label: str, labels: dict[str, int], code_length: int, line: int) -> int:
     if label not in labels:
-        raise AssemblerError(f"there is no label {label[:20]}", line)
+        raise AssemblerError(f"there is no label {label[:20]!r}", line)
     if labels[label] == code_length:
         raise AssemblerError(f"no instruction follows the label {label[:20]}; add a STOP", line)
     return labels[label]
@@ -170,8 +172,10 @@ def _resolve(label: str, labels: dict[str, int], code_length: int, line: int) ->
 
 def _parse_name(operand: str | None, line: int) -> str:
     name = _parse_value(operand, line) if operand else None
-    if not is_value(name) or not isinstance(name, str) or not 1 <= len(name) <= MAX_NAME:
-        raise AssemblerError(f'.name needs a text of 1 to {MAX_NAME} characters, as in "x"', line)
+    if not is_value(name) or not isinstance(name, str) or not name.strip():
+        raise AssemblerError('.name needs a text, as in .name "x"', line)
+    if len(name) > MAX_NAME:
+        raise AssemblerError(f"the name has more than {MAX_NAME} characters", line)
     return name
 
 
@@ -179,14 +183,16 @@ def _parse_value(written: str, line: int) -> Value:
     if _INTEGER.fullmatch(written):
         return int(written)
     if not written.startswith('"'):
-        raise AssemblerError(f"expected an integer or a quoted text, found {written[:20]}", line)
+        # Written as Python would, so that characters that cannot be seen are visible.
+        raise AssemblerError(f"expected an integer or a quoted text, found {written[:20]!r}", line)
 
     def unescape(match: re.Match[str]) -> str:
         escape = match[1]
         if len(escape) == 5:
             return chr(int(escape[1:], 16))
         if escape not in _SIMPLE_ESCAPES:
-            raise AssemblerError(f"unknown escape \\{escape} in the text", line)
+            allowed = r'", \, n or uXXXX'
+            raise AssemblerError(f"a backslash needs {allowed} after it, not {escape!r}", line)
         return _SIMPLE_ESCAPES[escape]
 
     return _ESCAPE.sub(unescape, written[1:-1])

@@ -4,7 +4,8 @@
 ; question should say what each number stands for: "Lunch? 1 pizza, 2 sushi".
 ;
 ; Methods
-;   init(question, options, deadline)   open the ballot with 2 to 10 options
+;   init(question, options, deadline)   whoever deployed the contract opens the ballot,
+;                                       with 2 to 10 options
 ;   vote(option)                        vote, before the block at height `deadline`
 ;   tally(option)                       votes for an option
 ;   leader()                            option with most votes; the lowest one in a tie,
@@ -23,9 +24,6 @@
 ;     and it is also why blockchains do not choose their miners by a vote. Real
 ;     systems count coins or keep a list of allowed voters.
 ;   * Votes are public, and a vote cannot be changed.
-;   * Deploying runs no code, so somebody else could call `init` first, with another
-;     question or another deadline. Read both before you ask people to vote; if they
-;     are not yours, deploy again.
 ;   * A contract can store 1024 keys, hence at least 1011 voters. Whoever controls
 ;     that many addresses can fill up the ballot.
 ;   * The contract refuses coins sent with a call. Deploy it with amount 0: coins
@@ -74,6 +72,10 @@
 ; --- init(question, options, deadline) ---------------------------------------------
 
 init:
+    CALLER                  ; Deploying runs no code, so the ballot is set up by a call
+    CREATOR                 ; that comes later. Without this check, anybody could be
+    EQ                      ; faster than the author and ask another question.
+    ASSERT "only the creator of the contract can open the ballot"
     PUSH "options"
     SLOAD
     NOT

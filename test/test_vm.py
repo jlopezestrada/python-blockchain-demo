@@ -19,6 +19,8 @@ from blockchain_demo.contracts.vm import (
     Code,
     ExecutionContext,
     ExecutionResult,
+    Trace,
+    TraceStep,
     Value,
     code_to_json,
     execute,
@@ -31,6 +33,7 @@ from blockchain_demo.utils import MAX_INT
 
 ALICE = base58check_encode(0x19, bytes([1]) * 20)
 BOB = base58check_encode(0x19, bytes([2]) * 20)
+CAROL = base58check_encode(0x19, bytes([3]) * 20)
 CONTRACT = contract_address(ALICE, 0)
 OTHER_CONTRACT = contract_address(ALICE, 1)
 
@@ -42,10 +45,12 @@ def run(
     args: tuple[Any, ...] = (),
     value: int = 0,
     gas_limit: int = MAX_GAS,
+    trace: Trace | None = None,
 ) -> ExecutionResult:
     known = balances or {}
     context = ExecutionContext(
         contract=CONTRACT,
+        creator=CAROL,
         caller=ALICE,
         value=value,
         args=args,
@@ -54,7 +59,7 @@ def run(
         gas_limit=gas_limit,
         balance_of=lambda address: known.get(address, 0),
     )
-    return execute(code, storage or {}, context)
+    return execute(code, storage or {}, context, trace)
 
 
 def returned(*code: Any, **world: Any) -> Value | None:
@@ -216,6 +221,7 @@ def test_a_loop() -> None:
 
 def test_the_world_of_a_call() -> None:
     assert returned(("CALLER",)) == ALICE
+    assert returned(("CREATOR",)) == CAROL
     assert returned(("SELF",)) == CONTRACT
     assert returned(("VALUE",), value=9) == 9
     assert returned(("HEIGHT",)) == 12
@@ -233,6 +239,8 @@ def test_ways_to_end() -> None:
     assert error(("REVERT", "I refuse")) == "I refuse"
     assert error(("PUSH", 0), ("ASSERT", "must hold")) == "must hold"
     assert run(("PUSH", 3), ("ASSERT", "must hold")).success
+    # A failure always has a reason, so nobody can take it for a success.
+    assert error(("REVERT", "")) == "the contract gave no reason"
 
 
 # --- Storage, events and coins -----------------------------------------------------------
@@ -333,7 +341,8 @@ def test_balance_takes_the_payouts_of_the_call_into_account() -> None:
 
 GAS = {
     **dict.fromkeys(("PUSH", "POP", "DUP", "SWAP", "REVERT", "RETURN", "STOP"), 1),
-    **dict.fromkeys(("CALLER", "VALUE", "SELF", "HEIGHT", "TIMESTAMP", "ARGC", "ARG"), 1),
+    **dict.fromkeys(("CALLER", "CREATOR", "SELF", "VALUE", "HEIGHT", "TIMESTAMP"), 1),
+    **dict.fromkeys(("ARGC", "ARG"), 1),
     **dict.fromkeys(("ADD", "SUB", "MUL", "DIV", "MOD", "NOT", "AND", "OR"), 2),
     **dict.fromkeys(("EQ", "NE", "LT", "GT", "LE", "GE", "JUMP", "ASSERT"), 2),
     **dict.fromkeys(("CONCAT", "JUMPI"), 3),
@@ -387,6 +396,53 @@ def test_values(good: Value) -> None:
     assert is_value(good)
     assert returned(("ARG", 0), args=(good,)) == good
     assert returned(("PUSH", good)) == good
+
+
+# --- Watching the machine ----------------------------------------------------------------
+
+
+def traced(*code: Any, **world: Any) -> tuple[ExecutionResult, list[TraceStep]]:
+    """Run a program with and without a trace, and check that it makes no difference."""
+    steps: list[TraceStep] = []
+    result = run(*code, trace=steps.append, **world)
+    assert result == run(*code, **world)
+    return result, steps
+
+
+def test_the_trace_shows_the_stack_before_each_instruction() -> None:
+    result, steps = traced(*push(7, 2), ("SUB",), ("RETURN",), gas_limit=20)
+    assert steps == [
+        TraceStep(0, ("PUSH", 7), 19, ()),
+        TraceStep(1, ("PUSH", 2), 18, (7,)),
+        TraceStep(2, ("SUB",), 16, (7, 2)),
+        TraceStep(3, ("RETURN",), 15, (5,)),
+    ]
+    assert result.return_value == 5
+    assert steps[-1].gas_left == 20 - result.gas_used
+
+
+def test_the_trace_follows_jumps() -> None:
+    _, steps = traced(("PUSH", 1), ("JUMPI", 3), ("STOP",), ("JUMP", 2))
+    assert [step.position for step in steps] == [0, 1, 3, 2]
+
+
+def test_the_trace_ends_with_the_instruction_that_failed() -> None:
+    result, steps = traced(*push(2, 3), ("SUB",), ("STOP",))
+    assert result.error == "SUB at instruction 2: the result is below zero"
+    assert steps[-1] == TraceStep(2, ("SUB",), MAX_GAS - 4, (2, 3))
+    result, steps = traced(("PUSH", 1), ("REVERT", "no"), ("STOP",))
+    assert steps[-1] == TraceStep(1, ("REVERT", "no"), MAX_GAS - 2, (1,))
+
+
+def test_the_trace_does_not_show_what_was_not_paid_for() -> None:
+    result, steps = traced(*push(1, "key"), ("SSTORE",), gas_limit=51)
+    assert result.error == "out of gas"
+    assert steps == [
+        TraceStep(0, ("PUSH", 1), 50, ()),
+        TraceStep(1, ("PUSH", "key"), 49, (1,)),
+    ]
+    assert traced(("STOP",), gas_limit=0)[1] == []
+    assert traced(("FLY",))[1] == []  # nothing runs when the code is malformed
 
 
 # --- Checking code -----------------------------------------------------------------------
